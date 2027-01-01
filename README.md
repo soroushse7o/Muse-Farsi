@@ -42,7 +42,7 @@ https://github.com/soroushse7o/Muse-Farsi
 > نسخهٔ اپ `1.13.1` (مدل داده ۱۰) · منتشرشده عمومی در
 > [Muse-Farsi](https://github.com/soroushse7o/Muse-Farsi) · مجوز MIT
 
-![نصب «Muse فارسی» با یک پیام در گفت‌وگو با Muse](docs/assets/install-screenshot.jpg)
+![نصب «Muse فارسی» با یک پیام در گفت‌وگو با Muse](dhttps://github.com/soroushse7o/Muse-Farsi/screenshot.jpg)
 
 *نصب واقعی: متن بالا را می‌فرستی و Muse خودش بررسی، ساخت و راه‌اندازی را انجام می‌دهد.*
 
