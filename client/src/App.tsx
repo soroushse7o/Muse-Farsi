@@ -211,16 +211,29 @@ export function App() {
   const current = section ?? (s.visibleSections.includes(s.startSection) ? s.startSection : "feed");
   const dark = s.theme === "dark";
   const custom = s.theme === "custom";
+  // Standard harmonious defaults (Tailwind stone/slate scales). Derived
+  // surface/border/dim come from mixing surface and text, so they stay
+  // harmonious for every preset and custom palette, light or dark; dim is
+  // contrast-guarded to >= 4.5:1 on both surface and background.
+  const bg = custom && s.bgColor ? s.bgColor : dark ? "#0f172a" : "#fafaf9";
+  const surface = custom && s.surfaceColor ? s.surfaceColor : dark ? "#1e293b" : "#ffffff";
+  const text = custom && s.textColor ? s.textColor : dark ? "#f1f5f9" : "#1c1917";
+  // Built-in light/dark modes keep the accent readable on the surface;
+  // a custom palette is applied exactly as the user chose it.
+  const accent = custom ? s.accent : ensureContrast(s.accent, surface, 4.5);
+  const accent2 = custom ? s.accent2 : ensureContrast(s.accent2, surface, 4.5);
+  const dim = ensureContrast(ensureContrast(mix(text, bg, 0.34), surface, 4.5), bg, 4.5);
   const vars = {
-    "--bg": custom && s.bgColor ? s.bgColor : dark ? "#101613" : "#f4f7f2",
-    "--surface": custom && s.surfaceColor ? s.surfaceColor : dark ? "#1a211d" : "#ffffff",
-    "--surface2": custom && s.surfaceColor ? shade(s.surfaceColor, dark ? 18 : -14) : dark ? "#232c27" : "#eef3ec",
-    "--text": custom && s.textColor ? s.textColor : dark ? "#eef4ef" : "#17251f",
-    "--dim": custom && s.textColor ? shade(s.textColor, 55) : dark ? "#a7b8ad" : "#5c6f66",
-    "--border": custom && s.surfaceColor ? shade(s.surfaceColor, dark ? 34 : -30) : dark ? "#2e3a33" : "#dce5da",
-    "--accent": s.accent,
-    "--accent2": s.accent2,
-    "--on-accent": "#ffffff",
+    "--bg": bg,
+    "--surface": surface,
+    "--surface2": mix(surface, text, 0.055),
+    "--text": text,
+    "--dim": dim,
+    "--border": mix(surface, text, 0.16),
+    "--accent": accent,
+    "--accent2": accent2,
+    "--on-accent": onColor(accent),
+    "--on-accent2": onColor(accent2),
     fontSize: s.fontSize === "small" ? 15 : s.fontSize === "large" ? 18 : 16,
   } as CSSProperties;
   const visible = SECTIONS.filter((x) => s.visibleSections.includes(x.id) || x.id === "feed" || x.id === "modules");
@@ -291,7 +304,7 @@ export function App() {
                   style={{ color: active ? "var(--accent)" : "var(--dim)" }}>
                   <span className="flex items-center justify-center rounded-full shrink-0" style={{
                     width: 36, height: 36,
-                    ...(distinct ? { background: "var(--accent2)", color: "#ffffff" } : active ? { background: "var(--surface2)" } : {}),
+                    ...(distinct ? { background: "var(--accent2)", color: "var(--on-accent2)" } : active ? { background: "var(--surface2)" } : {}),
                   }}>
                     <Icon size={20} strokeWidth={2} />
                   </span>
@@ -350,7 +363,7 @@ function GlobalSearch({ ctx, onClose }: { ctx: Ctx; onClose: () => void }) {
     { title: "ابزارهای آماده", items: MODULES.filter((m) => moduleMatches(m, query)).map((m) => ({ id: m.id, label: m.fa, sub: m.cat, action: () => { onClose(); ctx.openModule(m.id); } })) },
     { title: "سابقه‌ی ابزارها", items: ctx.data.moduleItems.filter((x) => hit(`${x.title} ${x.output}`)).map((x) => ({ id: x.id, label: x.title || "بدون عنوان", sub: MODULES.find((m) => m.id === x.moduleId)?.fa ?? "ابزار", action: () => { onClose(); ctx.openModule(x.moduleId); } })) },
     { title: "فلش‌کارت‌ها", items: ctx.data.flashcards.filter((c) => hit(`${c.front} ${c.back} ${c.deck}`)).map((c) => ({ id: c.id, label: c.front, sub: c.deck, action: () => { onClose(); ctx.openModule("memento-flashcards"); } })) },
-    { title: "درخت گزارش", items: ctx.data.nodes.filter((n) => hit(`${n.label} ${n.desc} ${n.branch}`)).map((n) => ({ id: n.id, label: n.label, sub: n.branch, action: () => go("status") })) },
+    { title: "نقشه‌ی رشد", items: ctx.data.nodes.filter((n) => hit(`${n.label} ${n.desc} ${n.branch}`)).map((n) => ({ id: n.id, label: n.label, sub: n.branch, action: () => go("status") })) },
   ].filter((g) => query && g.items.length);
   const total = groups.reduce((n, g) => n + g.items.length, 0);
   const perGroup = showAll ? 50 : 5;
@@ -402,26 +415,42 @@ function contrast(a: string, b: string): number {
   const [l1, l2] = [luminance(a), luminance(b)].sort((x, y) => y - x);
   return ((l1 ?? 0) + 0.05) / ((l2 ?? 0) + 0.05);
 }
-function hueShift(hex: string, deg: number): string {
-  const [r, g, b] = hexToRgb(hex).map((x) => x / 255);
-  const max = Math.max(r ?? 0, g ?? 0, b ?? 0), min = Math.min(r ?? 0, g ?? 0, b ?? 0);
-  const l = (max + min) / 2;
-  const d = max - min;
-  const s = d === 0 ? 0 : d / (1 - Math.abs(2 * l - 1));
-  let h = 0;
-  if (d !== 0) {
-    if (max === r) h = 60 * (((g ?? 0) - (b ?? 0)) / d % 6);
-    else if (max === g) h = 60 * ((b ?? 0) - (r ?? 0)) / d + 120;
-    else h = 60 * ((r ?? 0) - (g ?? 0)) / d + 240;
-  }
-  h = ((h + deg) % 360 + 360) % 360;
-  const sat = Math.max(0.42, Math.min(0.72, s || 0.55));
-  const lig = Math.max(0.3, Math.min(0.42, l || 0.36));
-  const c = (1 - Math.abs(2 * lig - 1)) * sat;
-  const x = c * (1 - Math.abs((h / 60) % 2 - 1));
-  const m = lig - c / 2;
-  const rgb = h < 60 ? [c, x, 0] : h < 120 ? [x, c, 0] : h < 180 ? [0, c, x] : h < 240 ? [0, x, c] : h < 300 ? [x, 0, c] : [c, 0, x];
-  return "#" + rgb.map((v) => Math.round((v + m) * 255).toString(16).padStart(2, "0")).join("");
+// Blend two hex colors: t=0 keeps a, t=1 gives b.
+function mix(a: string, b: string, t: number): string {
+  const ca = hexToRgb(a), cb = hexToRgb(b);
+  return "#" + ca.map((v, i) => Math.round(v + ((cb[i] ?? v) - v) * t).toString(16).padStart(2, "0")).join("");
+}
+// Readable text/icon color on a filled color: whichever of near-black or
+// white contrasts more (always >= ~4.6:1 by construction).
+function onColor(bg: string): string {
+  return contrast("#ffffff", bg) >= contrast("#0f172a", bg) ? "#ffffff" : "#0f172a";
+}
+// Nudge a color toward black or white until it reaches the target contrast
+// against `against`. Used for derived dim text and built-in mode accents.
+function ensureContrast(color: string, against: string, min: number): string {
+  const target = luminance(against) > 0.35 ? "#000000" : "#ffffff";
+  let out = color;
+  for (let i = 0; i < 28 && contrast(out, against) < min; i++) out = mix(out, target, 0.14);
+  return out;
+}
+// Branch categorical colors: the widely used Tableau 10 palette (designed
+// for distinguishable categories), each paired with a light variant for
+// labels on the dark map canvas. Chips, branch lines, nodes and progress
+// bars all use the same pair, so a branch keeps one identity everywhere.
+const BRANCH_COLORS: { node: string; label: string }[] = [
+  { node: "#59a14f", label: "#a9d69e" }, // green — مهارت‌ها
+  { node: "#4e79a7", label: "#a8c8e8" }, // blue — ابزارها
+  { node: "#b07aa1", label: "#e0bcd8" }, // purple — یادگیری‌ها
+  { node: "#e15759", label: "#ffb3b5" }, // red — هدف‌ها و دستاوردها
+  { node: "#f28e2b", label: "#ffc38a" }, // orange — استفاده از دستیار
+  { node: "#76b7b2", label: "#a9dcd8" }, // teal
+  { node: "#edc948", label: "#f7e08a" }, // yellow
+  { node: "#ff9da7", label: "#ffc2c9" }, // pink
+  { node: "#9c755f", label: "#d8bba6" }, // brown
+  { node: "#bab0ac", label: "#ddd6d2" }, // gray
+];
+function branchColor(i: number): { node: string; label: string } {
+  return BRANCH_COLORS[i % BRANCH_COLORS.length] as { node: string; label: string };
 }
 function stageProgress(leafCount: number): { pct: number; next: string } {
   if (leafCount >= 8) return { pct: 100, next: "پربار شده است" };
@@ -429,31 +458,37 @@ function stageProgress(leafCount: number): { pct: number; next: string } {
   return { pct: Math.round((leafCount / 3) * 100), next: `${num(3 - leafCount)} برگ تا «در حال رشد»` };
 }
 type Palette = { name: string; accent: string; accent2: string; bgColor: string; surfaceColor: string; textColor: string };
+// Preset palettes built from established design-system scales (Tailwind
+// color scales): each combines a neutral background/surface/text ramp with
+// two harmonious accents. Every preset keeps text-on-background and
+// text-on-surface above 12:1, accent-on-surface above 4.5:1, and button
+// text (chosen by onColor) above 4.5:1 on both accents.
 const PALETTES: Palette[] = [
-  { name: "سرو", accent: "#0e7a5f", accent2: "#d97706", bgColor: "#f4f7f2", surfaceColor: "#ffffff", textColor: "#17251f" },
-  { name: "دریا", accent: "#0369a1", accent2: "#0891b2", bgColor: "#eef6fb", surfaceColor: "#ffffff", textColor: "#0c2434" },
-  { name: "غروب", accent: "#c2410c", accent2: "#be185d", bgColor: "#fdf3ec", surfaceColor: "#fffaf5", textColor: "#331a0d" },
-  { name: "بنفش", accent: "#7c3aed", accent2: "#db2777", bgColor: "#f5f1fd", surfaceColor: "#ffffff", textColor: "#241238" },
-  { name: "گل", accent: "#be185d", accent2: "#f59e0b", bgColor: "#fdf1f5", surfaceColor: "#ffffff", textColor: "#38101f" },
-  { name: "جنگل تیره", accent: "#34d399", accent2: "#fbbf24", bgColor: "#101613", surfaceColor: "#1a211d", textColor: "#eef4ef" },
-  { name: "شب", accent: "#60a5fa", accent2: "#a78bfa", bgColor: "#0f172a", surfaceColor: "#1e293b", textColor: "#e2e8f0" },
-  { name: "شن", accent: "#92400e", accent2: "#0e7a5f", bgColor: "#faf5ec", surfaceColor: "#fffdf8", textColor: "#2e2013" },
-  { name: "فیروزه", accent: "#0f766e", accent2: "#0369a1", bgColor: "#ecfdf9", surfaceColor: "#ffffff", textColor: "#0b2e2a" },
-  { name: "زغال", accent: "#e11d48", accent2: "#facc15", bgColor: "#18181b", surfaceColor: "#27272a", textColor: "#fafafa" },
+  { name: "زمرد و کهربا", accent: "#047857", accent2: "#b45309", bgColor: "#fafaf9", surfaceColor: "#ffffff", textColor: "#1c1917" },
+  { name: "آبی کلاسیک", accent: "#1d4ed8", accent2: "#0e7490", bgColor: "#f8fafc", surfaceColor: "#ffffff", textColor: "#0f172a" },
+  { name: "فیروزه و آبی", accent: "#0f766e", accent2: "#1d4ed8", bgColor: "#f0fdfa", surfaceColor: "#ffffff", textColor: "#042f2e" },
+  { name: "بنفش و صورتی", accent: "#6d28d9", accent2: "#be185d", bgColor: "#faf5ff", surfaceColor: "#ffffff", textColor: "#2e1065" },
+  { name: "رز و بنفش", accent: "#be123c", accent2: "#7c3aed", bgColor: "#fff1f2", surfaceColor: "#ffffff", textColor: "#4c0519" },
+  { name: "نارنجی و فیروزه", accent: "#c2410c", accent2: "#0f766e", bgColor: "#fff7ed", surfaceColor: "#ffffff", textColor: "#431407" },
+  { name: "شب آبی", accent: "#60a5fa", accent2: "#22d3ee", bgColor: "#0f172a", surfaceColor: "#1e293b", textColor: "#f1f5f9" },
+  { name: "جنگل شب", accent: "#34d399", accent2: "#fbbf24", bgColor: "#0a0f0d", surfaceColor: "#16211b", textColor: "#ecfdf5" },
+  { name: "بنفش شب", accent: "#a78bfa", accent2: "#f472b6", bgColor: "#150f26", surfaceColor: "#221839", textColor: "#f5f3ff" },
+  { name: "زغال و رز", accent: "#fb7185", accent2: "#facc15", bgColor: "#18181b", surfaceColor: "#27272a", textColor: "#fafafa" },
 ];
 const DEFAULT_PALETTE: Palette = PALETTES[0] as Palette;
 
 function PaletteEditor(props: { value: Palette; onChange: (p: Palette) => void; compact?: boolean }) {
   const v = props.value;
   const set = (patch: Partial<Palette>) => props.onChange({ ...v, ...patch });
-  const textRatio = contrast(v.textColor || "#17251f", v.surfaceColor || "#ffffff");
-  const bgRatio = contrast(v.textColor || "#17251f", v.bgColor || "#f4f7f2");
-  const accentRatio = contrast("#ffffff", v.accent);
-  const accent2Ratio = contrast("#ffffff", v.accent2);
-  const unreadable = textRatio < 4.5 || bgRatio < 4.5;
+  const textRatio = contrast(v.textColor || "#1c1917", v.surfaceColor || "#ffffff");
+  const bgRatio = contrast(v.textColor || "#1c1917", v.bgColor || "#fafaf9");
+  // Accents also appear as text/icons on cards, so they must read there too.
+  const accentRatio = contrast(v.accent, v.surfaceColor || "#ffffff");
+  const accent2Ratio = contrast(v.accent2, v.surfaceColor || "#ffffff");
+  const unreadable = textRatio < 4.5 || bgRatio < 4.5 || accentRatio < 3 || accent2Ratio < 3;
   const fixContrast = () => {
     const surface = v.surfaceColor || "#ffffff";
-    let bg = v.bgColor || "#f4f7f2";
+    let bg = v.bgColor || "#fafaf9";
     const score = (text: string, bgColor: string) => Math.min(contrast(text, surface), contrast(text, bgColor));
     let text = score("#111111", bg) > score("#ffffff", bg) ? "#111111" : "#ffffff";
     if (score(text, bg) < 4.5) {
@@ -461,8 +496,7 @@ function PaletteEditor(props: { value: Palette; onChange: (p: Palette) => void; 
       bg = shade(surface, luminance(surface) > 0.5 ? -10 : 10);
       text = score("#111111", bg) > score("#ffffff", bg) ? "#111111" : "#ffffff";
     }
-    const darken = (c: string) => { let x = c; for (let i = 0; i < 16 && contrast("#ffffff", x) < 3; i++) x = shade(x, -18); return x; };
-    set({ textColor: text, bgColor: bg, accent: darken(v.accent), accent2: darken(v.accent2) });
+    set({ textColor: text, bgColor: bg, accent: ensureContrast(v.accent, surface, 4.5), accent2: ensureContrast(v.accent2, surface, 4.5) });
   };
   const roles: { key: keyof Palette; label: string }[] = [
     { key: "accent", label: "رنگ اصلی" }, { key: "accent2", label: "رنگ تأکیدی" },
@@ -471,11 +505,12 @@ function PaletteEditor(props: { value: Palette; onChange: (p: Palette) => void; 
   ];
   return (
     <div>
+      <p className="text-xs mb-2 leading-6" style={{ color: "var(--dim)" }}>پالت‌های آماده از ترکیب‌های استاندارد و پرکاربرد ساخته شده‌اند تا متن در همه‌ی بخش‌ها خوانا بماند؛ رنگ‌ها را هم می‌توانی جداگانه تغییر دهی.</p>
       <div className="flex gap-2 flex-wrap mb-3" role="group" aria-label="پالت‌های آماده">
         {PALETTES.map((p) => (
           <button key={p.name} type="button" aria-label={`پالت ${p.name}`} onClick={() => props.onChange(p)}
             className="rounded-2xl px-3 py-2 text-sm font-medium flex items-center gap-1.5"
-            style={{ background: p.bgColor, color: p.textColor, border: v.accent === p.accent && v.bgColor === p.bgColor ? `2px solid ${p.accent}` : "1px solid var(--border)" }}>
+            style={{ background: p.bgColor, color: p.textColor, border: v.accent === p.accent && v.accent2 === p.accent2 && v.bgColor === p.bgColor && v.textColor === p.textColor ? `2px solid ${p.accent}` : "1px solid var(--border)" }}>
             <span className="flex -space-x-1" dir="ltr">
               {[p.accent, p.accent2, p.surfaceColor].map((c, i) => (
                 <span key={i} className="w-4 h-4 rounded-full inline-block" style={{ background: c, border: "1px solid rgba(0,0,0,.15)" }} />
@@ -503,15 +538,15 @@ function PaletteEditor(props: { value: Palette; onChange: (p: Palette) => void; 
               <p className="font-bold mb-1">نمونه‌ی کارت</p>
               <p className="text-sm leading-6">این متن نمونه است تا خوانایی رنگ‌ها را همین حالا ببینی.</p>
               <div className="flex gap-2 mt-3">
-                <span className="rounded-xl px-3.5 py-2 text-sm font-medium text-white" style={{ background: v.accent }}>دکمه‌ی اصلی</span>
-                <span className="rounded-xl px-3.5 py-2 text-sm font-medium text-white" style={{ background: v.accent2 }}>تأکیدی</span>
+                <span className="rounded-xl px-3.5 py-2 text-sm font-medium" style={{ background: v.accent, color: onColor(v.accent) }}>دکمه‌ی اصلی</span>
+                <span className="rounded-xl px-3.5 py-2 text-sm font-medium" style={{ background: v.accent2, color: onColor(v.accent2) }}>تأکیدی</span>
               </div>
             </div>
             <div className="flex justify-around mt-3 rounded-2xl py-2 text-xs" style={{ background: v.surfaceColor, color: v.textColor }}>
               <span style={{ color: v.accent, fontWeight: 800 }}>پست‌ها</span><span>ایده‌ها</span><span>هدف‌ها</span><span>گزارش</span>
             </div>
           </div>
-          {(unreadable || accentRatio < 3 || accent2Ratio < 3) && (
+          {unreadable && (
             <div role="alert" className="rounded-2xl p-3 mb-3 text-sm leading-7" style={{ background: "#fef3c7", color: "#78350f" }}>
               این ترکیب رنگی خوانا نیست؛ متن روی کارت یا پس‌زمینه سخت خوانده می‌شود.
               <button type="button" onClick={fixContrast} className="underline font-bold mr-2">اصلاح خودکار کنتراست</button>
@@ -720,7 +755,7 @@ function Feed({ ctx }: { ctx: Ctx }) {
             <div className="flex items-center gap-2 flex-wrap mb-2">
               <span className="text-xs font-bold rounded-full px-2.5 py-1" style={{
                 background: c.kind === "خبر" ? "#fef3c7" : c.kind === "نکته" ? "var(--surface2)" : "var(--accent2)",
-                color: c.kind === "خبر" ? "#92400e" : c.kind === "پیشنهاد" ? "#ffffff" : "var(--text)",
+                color: c.kind === "خبر" ? "#92400e" : c.kind === "پیشنهاد" ? "var(--on-accent2)" : "var(--text)",
               }}>{c.kind}</span>
               <span className="text-xs" style={{ color: "var(--dim)" }}>{c.topic} · {jalaliShort(c.createdAt)}</span>
               {!c.sourceUrl && claimLike(c) && <span className="text-xs font-bold rounded-full px-2.5 py-1" style={{ background: "#fee2e2", color: "#991b1b" }}>ادعای خبری تأییدنشده</span>}
@@ -790,7 +825,7 @@ function Feed({ ctx }: { ctx: Ctx }) {
               <ol className="space-y-2 text-[15px] leading-7 list-none">
                 <li><b>۱.</b> یک کارت بخوان و اگر خوشت آمد «ذخیره» بزن.</li>
                 <li><b>۲.</b> در «ایده‌ها» یک ایده را به هدف تبدیل کن و قدم اولش را تیک بزن.</li>
-                <li><b>۳.</b> در «ابزارها» یا «شخصی‌سازی» پرامپت ابزار دلخواهت را بساز و در صفحه‌ی جدید برای Muse بفرست تا خودش آن را برایت بسازد.</li>
+                <li><b>۳.</b> در «ابزارها» یا «شخصی‌سازی» پرامپت ابزار دلخواهت را بساز، کپی کن و در گفت‌وگوی تازه‌ای با Muse بچسبان و بفرست تا خودش آن را برایت بسازد.</li>
               </ol>
               <div className="flex gap-2 mt-3 flex-wrap">
                 <Btn primary onClick={() => ctx.go("ideas")}>قدم ۲: دیدن ایده‌ها</Btn>
@@ -1136,7 +1171,7 @@ function Goals({ ctx }: { ctx: Ctx }) {
                     <label className="flex items-center gap-2 flex-1 py-1.5 cursor-pointer">
                       <input type="checkbox" className="w-5 h-5 shrink-0" style={{ width: 20 }} checked={step.done}
                         aria-label={`انجام قدم ${step.title}`}
-                        onChange={() => save({ ...g, steps: g.steps.map((x) => x.id === step.id ? { ...x, done: !x.done } : x) }, !step.done ? "آفرین! قدم انجام شد و در درخت رشد ثبت شد." : undefined)} />
+                        onChange={() => save({ ...g, steps: g.steps.map((x) => x.id === step.id ? { ...x, done: !x.done } : x) }, !step.done ? "آفرین! قدم انجام شد و در نقشه‌ی رشد ثبت شد." : undefined)} />
                       <span style={{ textDecoration: step.done ? "line-through" : "none", color: step.done ? "var(--dim)" : "var(--text)" }}>{step.title}</span>
                     </label>
                     <button type="button" aria-label="انتقال قدم به بالا" disabled={idx === 0} className="p-1.5"
@@ -1175,7 +1210,7 @@ function Goals({ ctx }: { ctx: Ctx }) {
 
               <div className="flex gap-1.5 mt-4 flex-wrap">
                 <Btn label="ویرایش هدف" onClick={() => setEditing(g)}><Pencil size={17} /> ویرایش</Btn>
-                {g.status === "active" && <Btn onClick={() => save({ ...g, status: "done" }, "هدف تمام شد؛ دستاوردش در درخت رشد نشست.")}><Check size={17} /> تمام شد</Btn>}
+                {g.status === "active" && <Btn onClick={() => save({ ...g, status: "done" }, "هدف تمام شد؛ دستاوردش در نقشه‌ی رشد نشست.")}><Check size={17} /> تمام شد</Btn>}
                 {g.status !== "archived"
                   ? <Btn onClick={() => save({ ...g, status: "archived" })}><Archive size={17} /> بایگانی</Btn>
                   : <Btn onClick={() => save({ ...g, status: "active" })}>فعال کن</Btn>}
@@ -1229,13 +1264,16 @@ const BUILD_TEMPLATES: { type: BuildType; name: string; icon: string; purpose: s
 type PromptStatus = "prompt-ready" | "copied" | "sent" | "pending" | "created" | "failed";
 const PROMPT_STATUS_FA: Record<string, string> = {
   draft: "پرامپت آماده", "prompt-ready": "پرامپت آماده", copied: "کپی‌شده", sent: "فرستاده‌شده",
-  pending: "در انتظار ساخت", created: "ساخته‌شده (تأییدشده توسط کاربر)", failed: "ناموفق", paused: "متوقف",
+  pending: "در انتظار ساخت", created: "ساخته‌شده", failed: "ناموفق", paused: "متوقف",
 };
 
 function PromptPage(props: {
   title: string; text: string; status: string;
+  result?: string | null; resultSource?: string | null;
+  sentAt?: number | null; completedAt?: number | null;
   onClose: () => void;
   onStatus: (status: PromptStatus) => void;
+  onSaveText: (text: string) => Promise<void>;
 }) {
   const [copyMsg, setCopyMsg] = useState("");
   const [edited, setEdited] = useState(props.text);
@@ -1243,10 +1281,10 @@ function PromptPage(props: {
   return (
     <Modal title={`صفحه‌ی پرامپت: ${props.title}`} onClose={props.onClose}>
       <p className="text-sm leading-7 mb-2">
-        ابزار داخل برنامه اجرا نمی‌شود؛ این پرامپت کامل را کپی کن و برای Muse بفرست تا با هدف‌های خودت بسازدش.
+        این پرامپت دقیق و شخصی‌سازی‌شده آماده‌ی کپی است؛ هیچ‌چیز خودکار از برنامه فرستاده نمی‌شود.
       </p>
       <p role="note" className="rounded-2xl px-3 py-2 text-sm leading-6 mb-3" style={{ background: "#fef3c7", color: "#78350f" }}>
-        گفت‌وگوی تازه مستقیم از اینجا باز نمی‌شود؛ فقط «کپی کن» را بزن و در گفت‌وگوی تازه بچسبان و بفرست.
+        گفت‌وگوی تازه‌ای با Muse باز کن، متن را بچسبان و بفرست؛ ساخت آنجا دستی انجام می‌شود و بعد وضعیت را همین‌جا با تأیید خودت جلو می‌بری.
       </p>
       {sensitive && (
         <p role="alert" className="rounded-2xl px-3 py-2 text-sm leading-6 mb-3" style={{ background: "#fee2e2", color: "#7f1d1d" }}>
@@ -1254,8 +1292,17 @@ function PromptPage(props: {
         </p>
       )}
       <p className="text-xs mb-3" style={{ color: "var(--dim)" }}>
-        وضعیت فعلی: <b>{PROMPT_STATUS_FA[props.status] ?? props.status}</b> · فقط همین متن با کپی بیرون می‌رود.
+        وضعیت فعلی: <b>{PROMPT_STATUS_FA[props.status] ?? props.status}</b>
+        {props.sentAt ? ` · ارسال: ${jalali(props.sentAt)}` : ""}
+        {props.completedAt ? ` · پایان: ${jalali(props.completedAt)}` : ""}
+        {props.resultSource ? " · وضعیت با تأیید دستی تو ثبت شده است" : ""}
+        {" "}· فقط همین متن با کپی بیرون می‌رود و ویرایشت پیش از کپی ذخیره می‌شود؛ همان متن ویرایش‌شده کپی می‌شود.
       </p>
+      {props.result && (
+        <div className="rounded-2xl p-3 text-sm leading-7 whitespace-pre-wrap mb-3" style={{ background: "var(--surface2)" }}>
+          <span className="font-bold block mb-1">نتیجه‌ی ساخت</span>{props.result}
+        </div>
+      )}
       <details className="mb-3">
         <summary className="font-bold cursor-pointer py-1 text-sm">دیدن متن کامل و ویرایش پیش از کپی</summary>
         <textarea aria-label="متن کامل پرامپت، قابل ویرایش" rows={12} value={edited} onChange={(e) => setEdited(e.target.value)}
@@ -1265,18 +1312,19 @@ function PromptPage(props: {
       <div className="sticky bottom-0 pt-3 pb-1" style={{ background: "var(--surface)", borderTop: "1px solid var(--border)" }}>
         <div className="flex gap-2 flex-wrap">
           <Btn primary className="flex-1 min-w-36" onClick={async () => {
+            await props.onSaveText(edited);
             const ok = await copyText(edited);
             if (ok) props.onStatus("copied");
-            setCopyMsg(ok ? "کپی شد. حالا گفت‌وگوی تازه‌ای با Muse باز کن، بچسبان و بفرست؛ بعد اینجا «فرستاده‌شده» را تأیید کن." : "کپی خودکار نشد؛ متن را در «دیدن متن کامل» دستی انتخاب و کپی کن.");
-          }}><Copy size={17} /> کپی کن</Btn>
+            setCopyMsg(ok ? "کپی و ذخیره شد؛ وضعیت: کپی‌شده. حالا گفت‌وگوی تازه‌ای با Muse باز کن، بچسبان و بفرست؛ بعد اینجا «فرستاده‌شده (تأیید دستی من)» را بزن." : "کپی خودکار نشد؛ متن را در «دیدن متن کامل» دستی انتخاب و کپی کن.");
+          }}><Copy size={17} /> کپی کن و خودت بفرست</Btn>
           <Btn label="خروجی پرامپت" onClick={() => downloadText(`${props.title}.md`, edited, "text/markdown")}><Download size={17} /></Btn>
         </div>
-        <p className="text-sm font-bold mt-3 mb-2">بعد از ارسال دستی، نتیجه چه شد؟</p>
+        <p className="text-sm font-bold mt-3 mb-2">ثبت دستی وضعیت (بعد از فرستادن خودت در گفت‌وگو)</p>
         <div className="flex gap-2 flex-wrap">
-          <Chip active={props.status === "sent"} onClick={() => props.onStatus("sent")}>فرستاده‌شده (تأیید من)</Chip>
-          <Chip active={props.status === "pending"} onClick={() => props.onStatus("pending")}>در انتظار ساخت</Chip>
-          <Chip active={props.status === "created"} onClick={() => props.onStatus("created")}>ساخته‌شده (تأییدشده توسط کاربر)</Chip>
-          <Chip active={props.status === "failed"} onClick={() => props.onStatus("failed")}>ناموفق</Chip>
+          <Chip active={props.status === "sent"} onClick={async () => { await props.onSaveText(edited); props.onStatus("sent"); }}>فرستاده‌شده (تأیید دستی من)</Chip>
+          <Chip active={props.status === "pending"} onClick={async () => { await props.onSaveText(edited); props.onStatus("pending"); }}>در انتظار ساخت (تأیید دستی من)</Chip>
+          <Chip active={props.status === "created"} onClick={async () => { await props.onSaveText(edited); props.onStatus("created"); }}>ساخته‌شده (تأیید دستی من)</Chip>
+          <Chip active={props.status === "failed"} onClick={async () => { await props.onSaveText(edited); props.onStatus("failed"); }}>ناموفق (تأیید دستی من)</Chip>
         </div>
       </div>
     </Modal>
@@ -1303,7 +1351,7 @@ function Tools({ ctx }: { ctx: Ctx }) {
     id: uid(), type, name: "", icon: "🛠️", purpose: "", context: "", constraints: "",
     inputs: "", outputs: "", instructions: "", specialty: "",
     permissions: ["خواندن داده‌های همین اپ"], scheduleText: "",
-    status: "prompt-ready", requestText: "", testResult: null, createdAt: Date.now(),
+    status: "prompt-ready", requestText: "", testResult: null, promptEdited: false, sentAt: null, completedAt: null, resultSource: null, createdAt: Date.now(),
   });
   const saveAndOpen = async (item: BuildItem, msg: string) => {
     try {
@@ -1341,18 +1389,18 @@ function Tools({ ctx }: { ctx: Ctx }) {
     setPromptBuild((cur) => cur && cur.id === b.id ? { ...cur, status } : cur);
     ctx.run(() => api.setBuildStatus({ id: b.id, status }),
       status === "copied" ? "کپی شد؛ هنوز فرستاده نشده است." : status === "sent" ? "فرستادن تأیید شد."
-        : status === "created" ? "ساخته‌شدن تأیید شد و در درخت گزارش نشست."
+        : status === "created" ? "ساخته‌شدن تأیید شد و در نقشه‌ی رشد نشست."
         : `وضعیت «${PROMPT_STATUS_FA[status]}» ثبت شد.`);
   };
 
   return (
     <div>
       <section className="rounded-3xl p-4 mb-4" style={{ background: "var(--surface)", border: "2px solid var(--accent)" }}>
-        <h2 className="font-extrabold mb-1">پرامپت‌ساز شخصی‌سازی</h2>
+        <h2 className="font-extrabold mb-1">شخصی‌سازی؛ پرامپت دقیق آماده‌ی کپی</h2>
         <p className="text-sm leading-7" style={{ color: "var(--dim)" }}>
-          ابزارها: آماده‌ها؛ شخصی‌سازی: ساختنیِ خودت. اینجا ابزار داخل برنامه اجرا نمی‌شود؛ هدف و زمینه‌ات را ساده می‌گویی و پرامپت کاملش در صفحه‌ی جدید برای Muse آماده می‌شود.
+          ابزارها: آماده‌ها؛ شخصی‌سازی: ساختنیِ خودت. هدف و زمینه‌ات را ساده می‌گویی و پرامپت کامل و شخصی‌سازی‌شده آماده‌ی کپی می‌شود تا خودت در گفت‌وگوی تازه‌ای با Muse بفرستی؛ هیچ‌چیز خودکار فرستاده نمی‌شود.
         </p>
-        <Btn className="mt-3" onClick={() => ctx.go("modules")}><Wand2 size={17} /> ابزارهای آماده هم پرامپت‌سازند؛ ببینشان</Btn>
+        <Btn className="mt-3" onClick={() => ctx.go("modules")}><Wand2 size={17} /> ابزارهای آماده هم پرامپت آماده‌ی کپی می‌سازند؛ ببینشان</Btn>
       </section>
 
       <div className="grid grid-cols-2 gap-2 mb-4" role="group" aria-label="دو راه ساخت پرامپت">
@@ -1373,7 +1421,7 @@ function Tools({ ctx }: { ctx: Ctx }) {
           <div className="flex gap-2 flex-wrap mb-3">
             {BUILD_TYPES.map((t) => <Chip key={t.id} active={templateType === t.id} onClick={() => setTemplateType(t.id)}>{t.label}</Chip>)}
           </div>
-          <p className="text-sm mb-3" style={{ color: "var(--dim)" }}>{BUILD_TYPES.find((t) => t.id === templateType)?.desc}. با یک لمس پرامپت کاملش در صفحه‌ی جدید باز می‌شود.</p>
+          <p className="text-sm mb-3" style={{ color: "var(--dim)" }}>{BUILD_TYPES.find((t) => t.id === templateType)?.desc}. با یک لمس پرامپت کامل و آماده‌ی کپی‌اش باز می‌شود.</p>
           <div className="grid sm:grid-cols-2 gap-2">
             {BUILD_TEMPLATES.filter((t) => t.type === templateType).map((t) => (
               <button key={t.name} type="button" aria-label={`پرامپت بساز از قالب ${t.name}`}
@@ -1473,7 +1521,7 @@ function Tools({ ctx }: { ctx: Ctx }) {
           <article key={b.id} className="rounded-3xl p-5" style={{ background: "var(--surface)", border: "1px solid var(--border)", opacity: b.status === "paused" ? .65 : 1 }}>
             <div className="flex items-start justify-between gap-2">
               <h3 className="font-bold text-lg flex items-center gap-2"><Wrench size={19} strokeWidth={2} style={{ color: "var(--accent)" }} /> {b.name}</h3>
-              <span className="text-xs font-bold rounded-full px-2.5 py-1 shrink-0" style={{ background: b.status === "pending" ? "var(--accent2)" : b.status === "created" ? "#dcfce7" : b.status === "failed" ? "#fee2e2" : "var(--surface2)", color: b.status === "pending" ? "#ffffff" : "var(--text)" }}>{statusFa(b)}</span>
+              <span className="text-xs font-bold rounded-full px-2.5 py-1 shrink-0" style={{ background: b.status === "pending" ? "var(--accent2)" : b.status === "created" ? "#dcfce7" : b.status === "failed" ? "#fee2e2" : "var(--surface2)", color: b.status === "pending" ? "var(--on-accent2)" : b.status === "created" ? "#166534" : b.status === "failed" ? "#991b1b" : "var(--text)" }}>{statusFa(b)}</span>
             </div>
             <p className="text-xs mt-1" style={{ color: "var(--dim)" }}>{typeLabel(b.type)} · {jalaliShort(b.createdAt)}{b.specialty ? ` · ${b.specialty}` : ""}</p>
             <p className="leading-7 text-[15px] mt-2">{b.purpose}</p>
@@ -1481,11 +1529,11 @@ function Tools({ ctx }: { ctx: Ctx }) {
             {b.permissions.length > 0 && <p className="text-xs mt-2" style={{ color: "var(--dim)" }}>دسترسی‌ها: {b.permissions.join("، ")}</p>}
             {b.testResult && (
               <div className="mt-3 rounded-2xl p-3 text-sm leading-7 whitespace-pre-wrap" style={{ background: "var(--surface2)" }}>
-                <span className="font-bold block mb-1">سابقه‌ی قبلی</span>{b.testResult}
+                <span className="font-bold block mb-1">نتیجه‌ی ساخت{b.resultSource ? " (تأیید دستی تو)" : ""}</span>{b.testResult}
               </div>
             )}
             <div className="flex gap-1.5 mt-3 flex-wrap">
-              <Btn primary onClick={() => setPromptBuild(b)}><FileText size={17} /> دیدن پرامپت</Btn>
+              <Btn primary onClick={() => setPromptBuild(b)}><Copy size={17} /> باز کردن پرامپت و کپی</Btn>
               <Btn label="ویرایش پرامپت" onClick={() => { setWizard(b); setStep(0); }}><Pencil size={17} /> ویرایش</Btn>
               <Btn onClick={() => ctx.run(() => api.duplicateBuild({ id: b.id }), "پرامپت تکثیر شد.")}>تکثیر</Btn>
               <Btn label="خروجی پرامپت" onClick={() => downloadText(`${b.name}.md`, b.requestText, "text/markdown")}><Download size={17} /></Btn>
@@ -1497,8 +1545,12 @@ function Tools({ ctx }: { ctx: Ctx }) {
 
       {promptBuild && (
         <PromptPage title={promptBuild.name} text={promptBuild.requestText} status={promptBuild.status}
+          result={promptBuild.testResult} resultSource={promptBuild.resultSource}
+          sentAt={promptBuild.sentAt} completedAt={promptBuild.completedAt}
           onClose={() => setPromptBuild(null)}
-          onStatus={(status) => setStatus(promptBuild, status)} />
+          onStatus={(status) => setStatus(promptBuild, status)}
+          onSaveText={async (text) => { await api.savePromptText({ kind: "build", id: promptBuild.id, text }); setPromptBuild((cur) => cur ? { ...cur, requestText: text, promptEdited: true } : cur); }}
+          />
       )}
 
       {wizard && (
@@ -1553,7 +1605,7 @@ function Tools({ ctx }: { ctx: Ctx }) {
               : <Btn primary className="flex-1" disabled={!wizard.name.trim()} onClick={() => {
                   const item = wizard;
                   setWizard(null);
-                  void saveAndOpen(item, "پرامپت کامل آماده شد؛ در صفحه‌ی جدید می‌بینی‌اش.");
+                  void saveAndOpen(item, "پرامپت کامل آماده‌ی کپی شد؛ در صفحه‌ی پرامپت می‌بینی‌اش.");
                 }}>پرامپت بساز</Btn>}
           </div>
         </Modal>
@@ -1578,200 +1630,422 @@ function leafIcon(n: TreeNode): typeof Leaf {
   return Leaf;
 }
 
-function TreeVisual(props: {
+// Constellation growth map (نقشه‌ی رشد صورت فلکی) — replaces the tree visual.
+// Branches are glowing clusters, leaves orbit them; pinch/drag/wheel zoom with
+// semantic label levels, filter chips, focus animation and search zoom.
+type ViewTransform = { k: number; x: number; y: number };
+
+function ConstellationVisual(props: {
   ctx: Ctx; branches: TreeNode[]; leaves: TreeNode[]; allLeaves: TreeNode[];
-  collapsed: Record<string, boolean>;
-  onToggle: (id: string) => void; onSelect: (n: TreeNode) => void;
-  onQuickAdd: (parent: TreeNode) => void; zoom: number;
+  search: string; fullscreen?: boolean;
+  onSelect: (n: TreeNode) => void;
+  onQuickAdd: (parent: TreeNode) => void;
 }) {
   const { ctx, branches, leaves } = props;
   const s = ctx.s;
-  const effectiveBg = s.theme === "custom" && s.bgColor ? s.bgColor : s.theme === "dark" ? "#101613" : "#f4f7f2";
-  const isDark = luminance(effectiveBg) < 0.2;
-  const skyTop = isDark ? shade(effectiveBg, 6) : "#bfe3f2";
-  const skyBottom = isDark ? shade(effectiveBg, 22) : "#e6f4fb";
-  const ground = isDark ? shade(s.accent, -55) : "#58b368";
-  const trunk = isDark ? "#8a5a36" : "#7a4a2b";
-  // Fit-to-screen mind-map tree: fixed design width, height grows with leaf
-  // count, so the whole tree is visible on a phone with no horizontal pan.
-  const W = 440;
-  const extraH = leaves.length > 18 ? Math.min(280, (leaves.length - 18) * 10) : 0;
-  const H = 590 + extraH;
-  const cx = W / 2, groundY = H - 76, trunkTopY = groundY - 96;
-  const branchColor = (i: number) => hueShift(s.accent, [0, 48, 115, 185, 262][i % 5] ?? 0);
-  const preset: [number, number][] = [[80, 330], [122, 176], [220, 108], [318, 176], [360, 330]];
+  const boxRef = useRef<HTMLDivElement | null>(null);
+  const [size, setSize] = useState({ w: 360, h: 520 });
+  const [view, setView] = useState<ViewTransform>({ k: 0.36, x: 0, y: 0 });
+  const [focusedId, setFocusedId] = useState<string | null>(null);
+  const [highlightId, setHighlightId] = useState<string | null>(null);
+  const pointers = useRef(new Map<number, { x: number; y: number }>());
+  const gesture = useRef<{ moved: boolean; lastDist: number; lastMid: { x: number; y: number } | null; start: { x: number; y: number } | null }>({ moved: false, lastDist: 0, lastMid: null, start: null });
+  const animRef = useRef(0);
+
+  const W = 980, H = 980;
+  const branchPalette = (i: number) => branchColor(i);
+  const rootPos = { x: 490, y: 490 };
+  const preset: [number, number][] = [[490, 245], [730, 410], [620, 705], [360, 705], [250, 410]];
   const branchPos = branches.map((b, i) => {
     const pos = branches.length <= 5
-      ? (preset[Math.round(i * (4 / Math.max(branches.length - 1, 1)))] ?? preset[2] as [number, number])
+      ? (preset[Math.round(i * (4 / Math.max(branches.length - 1, 1)))] ?? preset[0] as [number, number])
       : i < 5 ? (preset[i] as [number, number])
-        : [76 + ((i - 5) % 3) * 144, 452 + Math.floor((i - 5) / 3) * 96] as [number, number];
-    return { node: b, x: pos[0], y: pos[1] + extraH * 0.25, color: branchColor(i) };
+        : [200 + ((i - 5) % 3) * 300, 150 + Math.floor((i - 5) / 3) * 220] as [number, number];
+    const pal = branchPalette(i);
+    return { node: b, x: pos[0], y: pos[1], color: pal.node, labelColor: pal.label, index: i };
   });
   const leafPos = branchPos.flatMap((bp) => {
-    if (props.collapsed[bp.node.id]) return [];
-    const allMine = leaves.filter((l) => l.branch === bp.node.branch);
-    // Many leaves collapse into one readable summary node until expanded.
-    const mine = allMine.length > 6 && props.collapsed[bp.node.id] !== false
-      ? [{ ...bp.node, id: `summary-${bp.node.id}`, label: `${num(allMine.length)} برگ — برای دیدن بزن`, kind: "leaf" as const }]
-      : allMine;
-    const baseAngle = Math.atan2(bp.y - trunkTopY, bp.x - cx);
+    const mine = leaves.filter((l) => l.branch === bp.node.branch)
+      .sort((a, b) => b.usageCount - a.usageCount || b.lastActivityAt - a.lastActivityAt);
+    const outward = Math.atan2(bp.y - rootPos.y, bp.x - rootPos.x);
     return mine.map((leaf, i) => {
+      // Leaves fan outward from their branch like twigs, in widening arcs.
       const ring = i < 5 ? 0 : i < 12 ? 1 : 2;
       const ringStart = ring === 0 ? 0 : ring === 1 ? 5 : 12;
       const inRing = Math.min(mine.length - ringStart, ring === 0 ? 5 : 7);
       const idx = i - ringStart;
-      const spread = Math.min(2.6, 0.62 * Math.max(inRing - 1, 0));
-      const a = baseAngle + (inRing <= 1 ? 0 : -spread / 2 + (idx / (inRing - 1)) * spread);
-      const dist = ring === 0 ? 84 : ring === 1 ? 134 : 184;
-      const r = leaf.usageCount >= 5 ? 31 : leaf.usageCount >= 2 ? 28 : 25;
+      const spread = Math.min(2.5, 0.58 * Math.max(inRing - 1, 0));
+      const angle = outward + (inRing <= 1 ? 0 : -spread / 2 + (idx / (inRing - 1)) * spread);
+      const dist = ring === 0 ? 112 : ring === 1 ? 168 : 224;
       return {
-        node: leaf, bx: bp.x, by: bp.y, color: shade(bp.color, 26),
-        x: Math.max(r + 2, Math.min(W - r - 2, bp.x + Math.cos(a) * dist)),
-        y: Math.max(r + 2, Math.min(groundY - r - 4, bp.y + Math.sin(a) * dist)),
-        r,
+        node: leaf, bx: bp.x, by: bp.y, branchId: bp.node.id, color: mix(bp.color, "#ffffff", 0.22),
+        x: bp.x + Math.cos(angle) * dist, y: bp.y + Math.sin(angle) * dist,
+        r: leaf.usageCount >= 5 ? 30 : leaf.usageCount >= 2 ? 26 : 22, rank: i,
       };
     });
   });
-  for (let iter = 0; iter < 140; iter++) {
-    let moved = false;
-    const push = (a: { x: number; y: number; r: number }, b: { x: number; y: number; r: number }, moveB: boolean) => {
-      const dx = b.x - a.x, dy = b.y - a.y;
-      const dist = Math.hypot(dx, dy) || 0.01;
-      const min = a.r + b.r + 4;
-      if (dist >= min) return;
-      const overlap = (min - dist) / 2;
-      const ux = dx / dist, uy = dy / dist;
-      if (moveB) { b.x += ux * overlap * 2; b.y += uy * overlap * 2; }
-      else { a.x -= ux * overlap; a.y -= uy * overlap; b.x += ux * overlap; b.y += uy * overlap; }
-      moved = true;
-    };
-    for (let i = 0; i < leafPos.length; i++) {
-      const a = leafPos[i]; if (!a) continue;
-      for (let j = i + 1; j < leafPos.length; j++) {
-        const b = leafPos[j]; if (b) push(a, b, false);
-      }
-      for (const bp of branchPos) push({ x: bp.x, y: bp.y, r: 47 }, a, true);
-      a.x = Math.max(a.r + 2, Math.min(W - a.r - 2, a.x));
-      a.y = Math.max(a.r + 2, Math.min(groundY - a.r - 4, a.y));
+
+  // Sub-branches/children hang from their real parent node, not the branch center.
+  const posById = new Map(leafPos.map((lp) => [lp.node.id, lp]));
+  for (const lp of leafPos) {
+    const parent = lp.node.parentId ? posById.get(lp.node.parentId) : undefined;
+    if (parent && parent.node.id !== lp.node.id) {
+      const outward = Math.atan2(parent.y - lp.by, parent.x - lp.bx);
+      const a = outward + ((lp.rank % 3) - 1) * 0.7;
+      lp.bx = parent.x; lp.by = parent.y;
+      lp.x = parent.x + Math.cos(a) * 84;
+      lp.y = parent.y + Math.sin(a) * 84;
     }
-    if (!moved) break;
   }
-  const quiet = (node: TreeNode) => node.lastActivityAt < Date.now() - 30 * 864e5;
-  const circleLabel = (x: number, y: number, r: number, Icon: typeof Leaf, label: string, sub?: string, fill?: string) => {
-    const color = fill && contrast("#ffffff", fill) < 2.4 ? "#10231a" : "#ffffff";
-    return (
-      <foreignObject x={x - r} y={y - r} width={r * 2} height={r * 2} style={{ pointerEvents: "none" }}>
-        <div dir="rtl" style={{
-          width: "100%", height: "100%", display: "flex", flexDirection: "column",
-          alignItems: "center", justifyContent: "center", textAlign: "center",
-          color, padding: 5, boxSizing: "border-box",
-        }}>
-          <Icon size={r > 40 ? 22 : 15} strokeWidth={2.2} />
-          <span style={{
-            fontSize: r > 40 ? 13 : 10, fontWeight: 700, lineHeight: 1.3, marginTop: 1,
-            display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden",
-          }}>{label}</span>
-          {sub && <span style={{ fontSize: 9.5, opacity: 0.95 }}>{sub}</span>}
-        </div>
-      </foreignObject>
-    );
+
+  const fitView = (): ViewTransform => {
+    const k = Math.min(size.w / W, size.h / H) * 0.98;
+    return { k, x: (size.w - W * k) / 2, y: (size.h - H * k) / 2 };
   };
-  const plusBadge = (x: number, y: number, color: string, label: string, onClick: () => void) => (
-    <g style={{ cursor: "pointer" }} onClick={(e) => { e.stopPropagation(); onClick(); }} role="button" aria-label={label}>
-      <circle cx={Math.max(20, Math.min(420, x))} cy={Math.max(20, y)} r={19} fill="#ffffff" stroke={color} strokeWidth={3} />
-      <text x={Math.max(20, Math.min(420, x))} y={y + 7} textAnchor="middle" fontSize={20} fontWeight={800} fill={color}>+</text>
-    </g>
-  );
+  const fitK = Math.min(size.w / W, size.h / H) * 0.98;
+  const ratio = view.k / Math.max(fitK, 0.01);
+  const level = ratio < 1.45 ? 0 : ratio < 2.4 ? 1 : 2;
+
+  useEffect(() => {
+    const el = boxRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => {
+      const r = el.getBoundingClientRect();
+      const w = Math.max(200, Math.min(1600, Math.round(r.width)));
+      const h = Math.max(300, Math.min(1600, Math.round(r.height)));
+      setSize((prev) => (Math.abs(prev.w - w) > 1 || Math.abs(prev.h - h) > 1 ? { w, h } : prev));
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const fitted = useRef(false);
+  useEffect(() => {
+    if (!fitted.current && size.w > 0) { fitted.current = true; setView(fitView()); }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [size.w]);
+
+  const animateTo = (rawTarget: ViewTransform) => {
+    const target: ViewTransform = {
+      k: Math.max(fitK * 0.5, Math.min(fitK * 6, rawTarget.k)),
+      x: Math.max(-4000, Math.min(4000, rawTarget.x)),
+      y: Math.max(-4000, Math.min(4000, rawTarget.y)),
+    };
+    cancelAnimationFrame(animRef.current);
+    if (!s.animations) { setView(target); return; }
+    const from = view; const t0 = performance.now(); const dur = 480;
+    const step = () => {
+      const p = Math.max(0, Math.min(1, (performance.now() - t0) / dur));
+      const e = 1 - Math.pow(1 - p, 3);
+      setView({
+        k: Math.max(fitK * 0.5, Math.min(fitK * 6, from.k + (target.k - from.k) * e)),
+        x: Math.max(-4000, Math.min(4000, from.x + (target.x - from.x) * e)),
+        y: Math.max(-4000, Math.min(4000, from.y + (target.y - from.y) * e)),
+      });
+      if (p < 1) animRef.current = requestAnimationFrame(step);
+    };
+    animRef.current = requestAnimationFrame(step);
+  };
+  const focusPoint = (wx: number, wy: number, targetRatio: number) => {
+    const k = fitK * targetRatio;
+    animateTo({ k, x: size.w / 2 - wx * k, y: size.h / 2 - wy * k });
+  };
+  const resetView = () => { setFocusedId(null); setHighlightId(null); animateTo(fitView()); };
+  const focusBranch = (bp: (typeof branchPos)[number]) => {
+    setFocusedId(bp.node.id); setHighlightId(null);
+    focusPoint(bp.x, bp.y, 2.6);
+  };
+
+  // Search: zoom to the first matching leaf/branch and highlight it.
+  const lastSearch = useRef("");
+  useEffect(() => {
+    const q = props.search.trim();
+    if (!q) { lastSearch.current = ""; return; }
+    if (q === lastSearch.current) return;
+    lastSearch.current = q;
+    const leaf = leafPos.find((lp) => lp.node.label.includes(q));
+    if (leaf) { setFocusedId(leaf.branchId); setHighlightId(leaf.node.id); focusPoint(leaf.x, leaf.y, 3.1); return; }
+    const bp = branchPos.find((b) => b.node.label.includes(q));
+    if (bp) focusBranch(bp);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [props.search]);
+
+  const zoomAt = (px: number, py: number, factor: number) => {
+    setView((v) => {
+      const k = Math.max(fitK * 0.55, Math.min(fitK * 6, v.k * factor));
+      const wx = (px - v.x) / v.k, wy = (py - v.y) / v.k;
+      return { k, x: px - wx * k, y: py - wy * k };
+    });
+  };
+  const localPoint = (e: { clientX: number; clientY: number }) => {
+    const r = boxRef.current?.getBoundingClientRect();
+    return { x: e.clientX - (r?.left ?? 0), y: e.clientY - (r?.top ?? 0) };
+  };
+  const onPointerDown = (e: React.PointerEvent) => {
+    (e.target as Element).setPointerCapture?.(e.pointerId);
+    const pt = localPoint(e);
+    pointers.current.set(e.pointerId, pt);
+    gesture.current.start = pt;
+    gesture.current.moved = false;
+    gesture.current.lastDist = 0; gesture.current.lastMid = null;
+  };
+  const onPointerMove = (e: React.PointerEvent) => {
+    if (!pointers.current.has(e.pointerId)) return;
+    const prev = pointers.current.get(e.pointerId) as { x: number; y: number };
+    const cur = localPoint(e);
+    pointers.current.set(e.pointerId, cur);
+    if (pointers.current.size === 1) {
+      const dx = cur.x - prev.x, dy = cur.y - prev.y;
+      const st = gesture.current.start;
+      if (st && Math.hypot(cur.x - st.x, cur.y - st.y) > 5) gesture.current.moved = true;
+      if (gesture.current.moved) setView((v) => ({ ...v, x: v.x + dx, y: v.y + dy }));
+    } else if (pointers.current.size === 2) {
+      const [a, b] = [...pointers.current.values()] as [{ x: number; y: number }, { x: number; y: number }];
+      const dist = Math.hypot(a.x - b.x, a.y - b.y);
+      const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+      if (gesture.current.lastDist > 0) {
+        gesture.current.moved = true;
+        zoomAt(mid.x, mid.y, dist / gesture.current.lastDist);
+        const lm = gesture.current.lastMid;
+        if (lm) setView((v) => ({ ...v, x: v.x + (mid.x - lm.x), y: v.y + (mid.y - lm.y) }));
+      }
+      gesture.current.lastDist = dist; gesture.current.lastMid = mid;
+    }
+  };
+  const lastTap = useRef<{ t: number; x: number; y: number } | null>(null);
+  const onPointerUp = (e: React.PointerEvent) => {
+    const wasSingle = pointers.current.size === 1;
+    pointers.current.delete(e.pointerId);
+    gesture.current.lastDist = 0; gesture.current.lastMid = null;
+    // Double-tap on empty space zooms in (touch has no reliable dblclick).
+    const onControl = (e.target as Element).closest?.('button, [role="button"]');
+    if (wasSingle && !gesture.current.moved && !onControl) {
+      const pt = localPoint(e); const now = performance.now(); const prev = lastTap.current;
+      if (prev && now - prev.t < 340 && Math.hypot(pt.x - prev.x, pt.y - prev.y) < 44) {
+        zoomAt(pt.x, pt.y, 1.7);
+        lastTap.current = null;
+      } else lastTap.current = { t: now, x: pt.x, y: pt.y };
+    }
+    window.setTimeout(() => { gesture.current.moved = false; }, 60);
+  };
+  const tapGuard = (fn: () => void) => () => { if (!gesture.current.moved) fn(); };
+
+  const quiet = (node: TreeNode) => node.lastActivityAt < Date.now() - 30 * 864e5;
+  const stars = useMemo(() => Array.from({ length: 130 }, (_, i) => {
+    const seed = Math.sin(i * 127.1) * 43758.5453;
+    const seed2 = Math.sin(i * 311.7) * 12543.123;
+    return { x: (seed - Math.floor(seed)) * W, y: (seed2 - Math.floor(seed2)) * H, r: 0.8 + ((i * 7) % 10) / 6, o: 0.25 + ((i * 13) % 10) / 14 };
+  }), []);
+  const rootColor = ensureContrast(s.accent, "#020617", 2.8);
+  const focused = branchPos.find((b) => b.node.id === focusedId) ?? null;
+  const labelBudget = level === 2 ? 60 : level === 1 ? 14 : 0;
+  const labeled = new Set([...leafPos].sort((a, b) => a.rank - b.rank || b.node.usageCount - a.node.usageCount)
+    .filter((lp) => !focusedId || lp.branchId === focusedId).slice(0, labelBudget).map((lp) => lp.node.id));
+
   return (
-    <div className="overflow-auto rounded-3xl" style={{ maxHeight: "82dvh", border: "1px solid var(--border)" }} aria-label="درخت رشد">
-      <div style={{ width: `${props.zoom * 100}%`, margin: "0 auto" }}>
-        <svg viewBox={`0 0 ${W} ${H}`} className="w-full h-auto block" role="img" aria-label="نقشه‌ی ذهنی درختی رشد با شاخه‌های رنگی و برگ‌های دایره‌ای">
+    <div className={props.fullscreen ? "flex flex-col h-full min-h-0" : undefined}>
+      <div className="flex gap-2 overflow-x-auto pb-2 -mx-1 px-1" role="group" aria-label="فیلتر دسته‌های نقشه‌ی رشد" style={{ scrollbarWidth: "none" }}>
+        <button type="button" aria-pressed={!focusedId} onClick={resetView}
+          className="shrink-0 rounded-full px-4 py-2 text-sm font-bold inline-flex items-center gap-2"
+          style={!focusedId
+            ? { background: "var(--text)", color: "var(--bg)" }
+            : { background: "var(--surface2)", color: "var(--text)", border: "1px solid var(--border)" }}>
+          <span className="w-2.5 h-2.5 rounded-full inline-block" style={{ background: !focusedId ? "var(--bg)" : "var(--dim)" }} />
+          همه <span style={{ opacity: 0.75 }}>{num(props.allLeaves.length)}</span>
+        </button>
+        {branchPos.map((bp) => {
+          const count = props.allLeaves.filter((l) => l.branch === bp.node.branch).length;
+          const active = focusedId === bp.node.id;
+          return (
+            <button key={bp.node.id} type="button" aria-pressed={active} aria-label={`تمرکز روی دسته‌ی ${bp.node.label}`}
+              onClick={() => active ? resetView() : focusBranch(bp)}
+              className="shrink-0 rounded-full px-4 py-2 text-sm font-bold inline-flex items-center gap-2"
+              style={active
+                ? { background: bp.color, color: onColor(bp.color) }
+                : { background: "var(--surface2)", color: "var(--text)", border: "1px solid var(--border)" }}>
+              <span className="w-2.5 h-2.5 rounded-full inline-block" style={{ background: active ? onColor(bp.color) : bp.color }} />
+              {bp.node.label} <span style={{ opacity: 0.75 }}>{num(count)}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      <div ref={boxRef} className={`relative overflow-hidden select-none ${props.fullscreen ? "flex-1 min-h-0" : "rounded-3xl"}`}
+        style={{ height: props.fullscreen ? undefined : 520, background: "radial-gradient(ellipse at 50% 42%, #1e293b 0%, #0f172a 55%, #020617 100%)", border: "1px solid var(--border)", touchAction: "none" }}
+        aria-label="نقشه‌ی رشد صورت فلکی؛ با دو انگشت زوم کن و با کشیدن جابه‌جا شو"
+        onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={onPointerUp}
+        onWheel={(e) => { const p = localPoint(e); zoomAt(p.x, p.y, e.deltaY < 0 ? 1.14 : 0.88); }}
+        onDoubleClick={(e) => { const p = localPoint(e); zoomAt(p.x, p.y, 1.7); }}>
+        <svg width={size.w} height={size.h} className="block" role="img"
+          aria-label="نقشه‌ی صورت فلکی رشد با خوشه‌های رنگی دسته‌ها و گره‌های برگ">
           <defs>
-            <linearGradient id="tree-sky" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor={skyTop} />
-              <stop offset="100%" stopColor={skyBottom} />
-            </linearGradient>
+            {branchPos.map((bp) => (
+              <radialGradient key={bp.node.id} id={`glow-${bp.node.id}`}>
+                <stop offset="0%" stopColor={bp.color} stopOpacity={0.34} />
+                <stop offset="55%" stopColor={bp.color} stopOpacity={0.1} />
+                <stop offset="100%" stopColor={bp.color} stopOpacity={0} />
+              </radialGradient>
+            ))}
           </defs>
-          <rect x={0} y={0} width={W} height={H} fill="url(#tree-sky)" />
-          {[{ x: 66, y: 42 }, { x: W - 70, y: 34 }].map((c, i) => (
-            <g key={i} fill="#ffffff" opacity={isDark ? 0.16 : 0.95}>
-              <ellipse cx={c.x} cy={c.y} rx={44} ry={17} />
-              <ellipse cx={c.x - 24} cy={c.y + 6} rx={28} ry={13} />
-              <ellipse cx={c.x + 27} cy={c.y + 6} rx={31} ry={14} />
-            </g>
-          ))}
-          {leafPos.map((lp) => (
-            <path key={`stem-${lp.node.id}`} d={`M ${lp.bx} ${lp.by} Q ${(lp.bx + lp.x) / 2} ${(lp.by + lp.y) / 2 - 10} ${lp.x} ${lp.y}`}
-              fill="none" stroke={trunk} strokeWidth={4} strokeLinecap="round" opacity={quiet(lp.node) ? 0.45 : 0.9} />
-          ))}
-          {branchPos.map((bp) => (
-            <path key={`branch-${bp.node.id}`}
-              d={`M ${cx} ${trunkTopY + 24} Q ${(cx + bp.x) / 2} ${(trunkTopY + bp.y) / 2} ${bp.x} ${bp.y}`}
-              fill="none" stroke={bp.color} strokeWidth={9} strokeLinecap="round" opacity={0.85} />
-          ))}
-          <path d={`M ${cx - 24} ${groundY + 6} C ${cx - 16} ${trunkTopY + 70} ${cx - 11} ${trunkTopY + 24} ${cx - 8} ${trunkTopY - 20}
-                    L ${cx + 8} ${trunkTopY - 20} C ${cx + 11} ${trunkTopY + 24} ${cx + 16} ${trunkTopY + 70} ${cx + 24} ${groundY + 6} Z`}
-            fill={trunk} />
-          <rect x={0} y={groundY + 16} width={W} height={H - groundY - 16} fill={ground} />
-          <ellipse cx={cx} cy={groundY + 18} rx={W / 2} ry={14} fill={ground} />
-          {[-96, -56, -22, 22, 56, 96].map((dx) => (
-            <path key={dx} d={`M ${cx} ${groundY - 4} Q ${cx + dx * 0.55} ${groundY + 14} ${cx + dx} ${groundY + 24}`}
-              fill="none" stroke={trunk} strokeWidth={6} strokeLinecap="round" />
-          ))}
-          {leafPos.map((lp) => (
-            <g key={lp.node.id} className={ctx.s.animations ? "leaf-pop" : undefined}
-              style={{ cursor: "pointer", transformBox: "fill-box", transformOrigin: "center" }}
-              opacity={quiet(lp.node) ? 0.55 : 1}
-              tabIndex={0}
-              onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); lp.node.id.startsWith("summary-") ? props.onToggle(lp.node.id.replace("summary-", "")) : props.onSelect(lp.node); } }}
-              onClick={() => lp.node.id.startsWith("summary-") ? props.onToggle(lp.node.id.replace("summary-", "")) : props.onSelect(lp.node)} role="button" aria-label={`برگ ${lp.node.label}`}>
-              <title>{lp.node.label}</title>
-              <circle cx={lp.x} cy={lp.y} r={lp.r} fill={lp.color} stroke={shade(lp.color, -34)} strokeWidth={2.5} />
-              {circleLabel(lp.x, lp.y, lp.r, leafIcon(lp.node), lp.node.label, undefined, lp.color)}
-            </g>
-          ))}
-          {branchPos.map((bp) => {
-            const count = props.allLeaves.filter((l) => l.branch === bp.node.branch).length;
-            const r = count >= 8 ? 48 : count >= 3 ? 46 : 44;
-            const Icon = BRANCH_ICONS[bp.node.branch] ?? Sprout;
-            const ringR = r + 5;
-            const circ = 2 * Math.PI * ringR;
-            const pct = stageProgress(count).pct;
-            return (
-              <g key={bp.node.id}>
-                <g style={{ cursor: "pointer" }} tabIndex={0}
-                  onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); props.onSelect(bp.node); } }}
-                  onClick={() => props.onSelect(bp.node)} role="button" aria-label={`شاخه‌ی ${bp.node.label}`}>
-                  <title>{bp.node.label}</title>
-                  <circle cx={bp.x} cy={bp.y} r={ringR} fill="none" stroke="#ffffff" strokeWidth={5} opacity={0.55} />
-                  <circle cx={bp.x} cy={bp.y} r={ringR} fill="none" stroke={bp.color} strokeWidth={5} strokeLinecap="round"
-                    strokeDasharray={`${(pct / 100) * circ} ${circ}`}
-                    transform={`rotate(-90 ${bp.x} ${bp.y})`} />
-                  <circle cx={bp.x} cy={bp.y} r={r} fill={bp.color} stroke={shade(bp.color, -30)} strokeWidth={3.5} />
-                  {circleLabel(bp.x, bp.y, r, Icon, bp.node.label, `${branchStage(count)} · ${num(count)} برگ`, bp.color)}
-                </g>
-                {plusBadge(bp.x + r - 2, bp.y + r - 2, bp.color, `افزودن برگ تازه به شاخه‌ی ${bp.node.label}`, () => props.onQuickAdd(bp.node))}
+          <g transform={`translate(${view.x} ${view.y}) scale(${view.k})`}>
+            {stars.map((st, i) => <circle key={i} cx={st.x} cy={st.y} r={st.r / Math.max(ratio, 0.6)} fill="#ffffff" opacity={st.o} />)}
+            {branchPos.map((bp) => {
+              const mx = (rootPos.x + bp.x) / 2 + (bp.y - rootPos.y) * 0.12;
+              const my = (rootPos.y + bp.y) / 2 - (bp.x - rootPos.x) * 0.12;
+              const active = !focusedId || focusedId === bp.node.id;
+              return <path key={`branchline-${bp.node.id}`} d={`M ${rootPos.x} ${rootPos.y} Q ${mx} ${my} ${bp.x} ${bp.y}`}
+                fill="none" stroke={bp.color} strokeWidth={(active ? 7 : 4) / Math.max(ratio, 0.7)} strokeLinecap="round"
+                opacity={active ? 0.85 : 0.14} />;
+            })}
+            {branchPos.map((bp) => (
+              <circle key={`neb-${bp.node.id}`} cx={bp.x} cy={bp.y} r={230}
+                fill={`url(#glow-${bp.node.id})`} opacity={focusedId && focusedId !== bp.node.id ? 0.25 : 1} />
+            ))}
+            {leafPos.map((lp) => (
+              <path key={`stem-${lp.node.id}`}
+                d={`M ${lp.bx} ${lp.by} Q ${(lp.bx + lp.x) / 2 + (lp.y - lp.by) * 0.1} ${(lp.by + lp.y) / 2 - (lp.x - lp.bx) * 0.1} ${lp.x} ${lp.y}`}
+                fill="none" stroke={highlightId === lp.node.id ? "#ffffff" : lp.color}
+                strokeWidth={(highlightId === lp.node.id ? 4.5 : 2.6) / Math.max(ratio, 0.7)} strokeLinecap="round"
+                opacity={(focusedId && focusedId !== lp.branchId ? 0.06 : level === 0 ? 0.4 : quiet(lp.node) ? 0.35 : 0.8)} />
+            ))}
+            <g aria-label={`تنه‌ی درخت رشد ${ctx.s.name || "من"}`} style={{ pointerEvents: "none" }}>
+              <circle cx={rootPos.x} cy={rootPos.y} r={74} fill="none" stroke={rootColor} strokeWidth={1.6 / ratio} strokeDasharray={`${6 / ratio} ${8 / ratio}`} opacity={0.65} />
+              <circle cx={rootPos.x} cy={rootPos.y} r={56} fill={rootColor} stroke="#f8fafc" strokeWidth={3 / ratio} />
+              <g transform={`translate(${rootPos.x - 13} ${rootPos.y - 42})`}>
+                <Sprout size={26} strokeWidth={2.2} color={onColor(rootColor)} />
               </g>
-            );
-          })}
-          <g>
-            <rect x={cx - 120} y={H - 46} width={240} height={34} rx={11} fill="#ffffff" opacity={0.95} />
-            <text x={cx} y={H - 23} textAnchor="middle" fontSize={17} fontWeight={800} fill="#274435">
-              {ctx.s.name || "درخت رشد من"}
-            </text>
+              <text x={rootPos.x} y={rootPos.y + 8} textAnchor="middle" fontSize={(ctx.s.name || "درخت رشد من").length > 11 ? 13.5 : 16.5} fontWeight={900} fill={onColor(rootColor)}>
+                {(ctx.s.name || "درخت رشد من").length > 16 ? `${(ctx.s.name || "").slice(0, 15)}…` : (ctx.s.name || "درخت رشد من")}
+              </text>
+              <text x={rootPos.x} y={rootPos.y + 32} textAnchor="middle" fontSize={13} fontWeight={700} fill={onColor(rootColor)} opacity={0.92}>
+                {num(props.allLeaves.length)} برگ
+              </text>
+            </g>
+            {leafPos.map((lp) => {
+              const Icon = leafIcon(lp.node);
+              const dim = focusedId && focusedId !== lp.branchId;
+              const showLabel = labeled.has(lp.node.id) || highlightId === lp.node.id;
+              const leafLabel = lp.node.label.length > 20 ? `${lp.node.label.slice(0, 19)}…` : lp.node.label;
+              const leafLabelW = Math.min(230, Math.max(70, leafLabel.length * 11.5 + 28));
+              return (
+                <g key={lp.node.id} className={ctx.s.animations ? "leaf-pop" : undefined}
+                  style={{ cursor: "pointer", transformBox: "fill-box", transformOrigin: "center" }}
+                  opacity={dim ? 0.15 : quiet(lp.node) ? 0.55 : 1}
+                  tabIndex={0} role="button" aria-label={`برگ ${lp.node.label}`}
+                  onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); props.onSelect(lp.node); } }}
+                  onClick={tapGuard(() => props.onSelect(lp.node))}>
+                  <title>{lp.node.label}</title>
+                  {highlightId === lp.node.id && (
+                    <circle cx={lp.x} cy={lp.y} r={lp.r + 16} fill="none" stroke="#ffffff" strokeWidth={3 / ratio} strokeDasharray={`${8 / ratio} ${6 / ratio}`} />
+                  )}
+                  {level >= 1 && <circle cx={lp.x} cy={lp.y} r={lp.r + 9} fill="none" stroke={lp.color} strokeWidth={1.6 / ratio} strokeDasharray={`${5 / ratio} ${6 / ratio}`} opacity={0.8} />}
+                  <circle cx={lp.x} cy={lp.y} r={level === 0 && highlightId !== lp.node.id ? 6 : lp.r} fill={lp.color} stroke="#ffffff" strokeWidth={2 / ratio} opacity={level === 0 && highlightId !== lp.node.id ? 0.75 : 1} />
+                  {level >= 1 && (
+                    <g transform={`translate(${lp.x - 10} ${lp.y - 10})`} style={{ pointerEvents: "none" }}>
+                      <Icon size={20} strokeWidth={2.2} color={onColor(lp.color)} />
+                    </g>
+                  )}
+                  {showLabel && (
+                    <g style={{ pointerEvents: "none" }}>
+                      <rect x={lp.x - leafLabelW / 2} y={lp.y + lp.r + 10} width={leafLabelW} height={34} rx={10}
+                        fill="rgba(2,6,23,0.85)" stroke={lp.color} strokeWidth={1.5} strokeDasharray="5 4" />
+                      <text x={lp.x} y={lp.y + lp.r + 33} textAnchor="middle" fontSize={16.5} fontWeight={700} fill="#f8fafc">{leafLabel}</text>
+                    </g>
+                  )}
+                </g>
+              );
+            })}
+            {branchPos.map((bp) => {
+              const count = props.allLeaves.filter((l) => l.branch === bp.node.branch).length;
+              const r = count >= 8 ? 52 : count >= 3 ? 49 : 46;
+              const Icon = BRANCH_ICONS[bp.node.branch] ?? Sprout;
+              const ringR = r + 13;
+              const circ = 2 * Math.PI * ringR;
+              const pct = stageProgress(count).pct;
+              const dim = focusedId && focusedId !== bp.node.id;
+              const isFocused = focusedId === bp.node.id;
+              const stageText = `${branchStage(count)} · ${num(count)} برگ`;
+              const nameSize = level === 0 ? 30 : 25;
+              const labelW = Math.min(340, Math.max(bp.node.label.length * nameSize * 0.62, stageText.length * 10.5) + 40);
+              return (
+                <g key={bp.node.id} opacity={dim ? 0.2 : 1}>
+                  <circle cx={bp.x} cy={bp.y} r={ringR + 26} fill="none" stroke={bp.color} strokeWidth={1.6 / ratio} strokeDasharray={`${6 / ratio} ${8 / ratio}`} opacity={0.55} />
+                  <g style={{ cursor: "pointer" }} tabIndex={0} role="button" aria-label={`خوشه‌ی ${bp.node.label}؛ برای تمرکز بزن`}
+                    onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); isFocused ? props.onSelect(bp.node) : focusBranch(bp); } }}
+                    onClick={tapGuard(() => isFocused ? props.onSelect(bp.node) : focusBranch(bp))}>
+                    <title>{bp.node.label}</title>
+                    <circle cx={bp.x} cy={bp.y} r={ringR} fill="none" stroke="#ffffff" strokeWidth={4 / ratio} opacity={0.35} />
+                    <circle cx={bp.x} cy={bp.y} r={ringR} fill="none" stroke={bp.color} strokeWidth={4.5 / ratio} strokeLinecap="round"
+                      strokeDasharray={`${(pct / 100) * circ} ${circ}`} transform={`rotate(-90 ${bp.x} ${bp.y})`} />
+                    <circle cx={bp.x} cy={bp.y} r={r} fill={bp.color} stroke="#ffffff" strokeWidth={2.5 / ratio} />
+                    <g transform={`translate(${bp.x - 11} ${bp.y - 26})`} style={{ pointerEvents: "none" }}>
+                      <Icon size={22} strokeWidth={2.2} color={onColor(bp.color)} />
+                    </g>
+                    <text x={bp.x} y={bp.y + 24} textAnchor="middle" fontSize={15} fontWeight={800} fill={onColor(bp.color)} style={{ pointerEvents: "none" }}>{num(count)}</text>
+                  </g>
+                  {/* Branch name + stage/count chip: native SVG text attached to
+                      this branch node, so it always pans/zooms with the map. */}
+                  <g style={{ pointerEvents: "none" }}>
+                    <rect x={bp.x - labelW / 2} y={bp.y - ringR - 84} width={labelW} height={70} rx={15}
+                      fill="rgba(2,6,23,0.8)" stroke={bp.labelColor} strokeOpacity={0.55} strokeWidth={1.5} />
+                    <text x={bp.x} y={bp.y - ringR - 84 + 32} textAnchor="middle" fontSize={nameSize} fontWeight={900} fill={bp.labelColor}>{bp.node.label}</text>
+                    <text x={bp.x} y={bp.y - ringR - 84 + 58} textAnchor="middle" fontSize={16} fontWeight={700} fill="#f1f5f9">{stageText}</text>
+                  </g>
+                  {(isFocused || level >= 1) && (
+                    <g style={{ cursor: "pointer" }} role="button" aria-label={`افزودن برگ تازه به دسته‌ی ${bp.node.label}`}
+                      onClick={(e) => { e.stopPropagation(); if (!gesture.current.moved) props.onQuickAdd(bp.node); }}>
+                      <circle cx={bp.x} cy={bp.y + ringR - 16} r={24} fill="rgba(5,8,16,0.75)" stroke={bp.color} strokeWidth={2.5 / ratio} strokeDasharray={`${6 / ratio} ${5 / ratio}`} />
+                      <text x={bp.x} y={bp.y + ringR - 7} textAnchor="middle" fontSize={30} fontWeight={700} fill="#ffffff">+</text>
+                    </g>
+                  )}
+                </g>
+              );
+            })}
           </g>
         </svg>
+
+        <div className="absolute flex flex-col gap-2" style={{ insetInlineEnd: 10, top: 10 }}>
+          <button type="button" aria-label="بزرگ‌نمایی نقشه" onClick={() => zoomAt(size.w / 2, size.h / 2, 1.35)}
+            className="w-11 h-11 rounded-full text-xl font-bold" style={{ background: "rgba(10,14,24,0.78)", color: "#ffffff", border: "1px solid rgba(255,255,255,0.35)" }}>+</button>
+          <button type="button" aria-label="کوچک‌نمایی نقشه" onClick={() => zoomAt(size.w / 2, size.h / 2, 0.74)}
+            className="w-11 h-11 rounded-full text-xl font-bold" style={{ background: "rgba(10,14,24,0.78)", color: "#ffffff", border: "1px solid rgba(255,255,255,0.35)" }}>−</button>
+          <button type="button" aria-label="نمایش کامل نقشه" onClick={resetView}
+            className="h-11 rounded-full px-3 text-xs font-bold" style={{ background: "rgba(10,14,24,0.78)", color: "#ffffff", border: "1px solid rgba(255,255,255,0.35)" }}>نمایش کامل</button>
+        </div>
+        <p className="absolute text-xs" style={{ insetInlineStart: 12, bottom: 10, color: "rgba(255,255,255,0.85)", textShadow: "0 1px 8px rgba(0,0,0,0.9)" }}>
+          دو انگشت: زوم · کشیدن: جابه‌جایی · ضربه روی خوشه: تمرکز
+        </p>
+        {focused && (
+          <div className="absolute flex items-center gap-2 flex-wrap rounded-2xl px-3 py-2"
+            style={{ insetInlineStart: 10, insetInlineEnd: 10, bottom: 36, background: "rgba(2,6,23,0.9)", border: `1px solid ${focused.labelColor}`, color: "#f8fafc" }}>
+            <span className="font-extrabold text-sm">{focused.node.label}</span>
+            <span className="text-xs" style={{ opacity: 0.85 }}>
+              {branchStage(props.allLeaves.filter((l) => l.branch === focused.node.branch).length)} · {num(props.allLeaves.filter((l) => l.branch === focused.node.branch).length)} برگ
+            </span>
+            <span className="flex-1" />
+            <button type="button" className="rounded-full px-3 py-1.5 text-xs font-bold" style={{ background: focused.color, color: onColor(focused.color) }}
+              onClick={() => props.onQuickAdd(focused.node)}>+ برگ تازه</button>
+            <button type="button" className="rounded-full px-3 py-1.5 text-xs font-bold" style={{ background: "rgba(255,255,255,0.14)", color: "#ffffff" }}
+              onClick={() => props.onSelect(focused.node)}>جزئیات دسته</button>
+          </div>
+        )}
       </div>
     </div>
   );
 }
 
 function Status({ ctx }: { ctx: Ctx }) {
-  const [view, setView] = useState<"tree" | "list">("tree");
-  const [zoom, setZoom] = useState(1);
+  const [view, setView] = useState<"map" | "list">("map");
+  const [mapOpen, setMapOpen] = useState(false);
+  const scrollRef = useRef(0);
+  useEffect(() => {
+    if (!mapOpen) return;
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => { document.body.style.overflow = prev; window.scrollTo(0, scrollRef.current); };
+  }, [mapOpen]);
+  const openMap = () => { scrollRef.current = window.scrollY; setMapOpen(true); };
   const [search, setSearch] = useState("");
   const [range, setRange] = useState("همه");
-  const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
   const [selected, setSelected] = useState<TreeNode | null>(null);
   const [adding, setAdding] = useState(false);
   const [quickAdd, setQuickAdd] = useState<{ parent: TreeNode | null } | null>(null);
@@ -1779,7 +2053,7 @@ function Status({ ctx }: { ctx: Ctx }) {
   const [reportRange, setReportRange] = useState<"week" | "month">("week");
   const nodes = ctx.data.nodes;
   const since = range === "هفته‌ی اخیر" ? Date.now() - 7 * 864e5 : range === "ماه اخیر" ? Date.now() - 30 * 864e5 : 0;
-  const visibleNodes = nodes.filter((n) => n.kind === "branch" || ((n.lastActivityAt >= since) && (!search || n.label.includes(search))));
+  const visibleNodes = nodes.filter((n) => n.kind === "branch" || n.lastActivityAt >= since);
   const roots = visibleNodes.filter((n) => n.parentId === null || !nodes.some((x) => x.id === n.parentId));
   const leavesOfBranch = (branch: string) => nodes.filter((n) => n.kind === "leaf" && n.branch === branch);
 
@@ -1798,7 +2072,7 @@ function Status({ ctx }: { ctx: Ctx }) {
     const quiet = BRANCHES.map((b) => ({ b, n: leavesOfBranch(b).filter((l) => l.lastActivityAt >= from).length })).sort((a, b) => a.n - b.n)[0];
     if (quiet && quiet.n === 0) suggestions.push(`شاخه‌ی «${quiet.b}» این دوره آرام بوده؛ اگر دوست داشتی یک قدم کوچک برایش بردار.`);
     if (activeGoals.length) suggestions.push(`قدم بعدی هدف «${activeGoals[0]?.title}» را امروز مشخص کن.`);
-    if (!suggestions.length) suggestions.push("یک ایده‌ی تازه بساز یا یک کارت ذخیره کن تا درخت جوانه‌ی تازه بزند.");
+    if (!suggestions.length) suggestions.push("یک ایده‌ی تازه بساز یا یک کارت ذخیره کن تا نقشه‌ی رشدت ستاره‌ی تازه‌ای بگیرد.");
     const text = [
       `گزارش ${reportRange === "week" ? "هفتگی" : "ماهانه"} Muse فارسی — ${jalali(Date.now())}`,
       `فعالیت‌های ثبت‌شده: ${evs.length}`,
@@ -1819,11 +2093,11 @@ function Status({ ctx }: { ctx: Ctx }) {
     <div>
       <section className="rounded-3xl p-4 mb-3" style={{ background: "var(--surface)", border: "1px solid var(--border)" }}>
         <div className="flex items-center justify-between gap-2 flex-wrap">
-          <h2 className="font-extrabold">درخت رشد {ctx.s.name || "من"}</h2>
+          <h2 className="font-extrabold">نقشه‌ی رشد {ctx.s.name || "من"}</h2>
           <Btn primary onClick={() => setQuickAdd({ parent: null })}><Plus size={18} /> شاخه‌ی تازه</Btn>
         </div>
-        <p className="text-sm mt-1 leading-7" style={{ color: "var(--dim)" }}>کل درخت همین نمای اول است؛ روی «+» هر شاخه فقط نام برگ را بنویس. درخت فقط فعالیت واقعی و ثبت دستی تو را نشان می‌دهد.</p>
-        <div aria-label="اقدام امروز کنار درخت" className="flex gap-2 flex-wrap mt-2">
+        <p className="text-sm mt-1 leading-7" style={{ color: "var(--dim)" }}>نقشه در صفحه‌ی جدا و تمام‌صفحه باز می‌شود تا زوم و جابه‌جایی‌اش با اسکرول این صفحه قاطی نشود؛ تنه در مرکز است، هر شاخه خوشه‌ی رنگی خودش را دارد و برگ‌ها روی همان شاخه‌اند. نقشه فقط فعالیت واقعی و ثبت دستی تو را نشان می‌دهد.</p>
+        <div aria-label="اقدام امروز کنار نقشه‌ی رشد" className="flex gap-2 flex-wrap mt-2">
           {nextGoal && nextStep && <Btn onClick={() => ctx.go("goals")}><Target size={16} /> اقدام امروز: {nextStep.title}</Btn>}
           {dueCards > 0 && <Btn onClick={() => ctx.openModule("memento-flashcards")}><Layers size={16} /> {num(dueCards)} کارت سررسیده؛ پرامپت مرور</Btn>}
           {!nextGoal && !dueCards && <Btn onClick={ctx.openQuickNote}><Plus size={16} /> اقدام امروز: یک یادداشت سریع</Btn>}
@@ -1831,18 +2105,28 @@ function Status({ ctx }: { ctx: Ctx }) {
       </section>
 
       <section className="rounded-3xl p-3 mb-4" style={{ background: "var(--surface)", border: "1px solid var(--border)" }}>
-        {view === "tree" ? (
+        {view === "map" ? (
           roots.length ? (
-            <TreeVisual ctx={ctx} branches={roots} leaves={visibleNodes.filter((n) => n.kind === "leaf")}
-              allLeaves={nodes.filter((n) => n.kind === "leaf")}
-              collapsed={collapsed} zoom={zoom}
-              onToggle={(id) => setCollapsed({ ...collapsed, [id]: collapsed[id] === undefined ? false : !collapsed[id] })}
-              onQuickAdd={(parent) => setQuickAdd({ parent })}
-              onSelect={setSelected} />
-          ) : <Empty text="درختی برای نمایش نیست." hint="با یک فعالیت کوچک، اولین جوانه می‌زند." />
+            <button type="button" onClick={openMap} aria-label="باز کردن نقشه‌ی رشد تمام‌صفحه"
+              className="w-full text-right rounded-3xl p-5 relative overflow-hidden"
+              style={{ background: "radial-gradient(ellipse at 50% 30%, #1e293b 0%, #0f172a 60%, #020617 100%)", color: "#f8fafc", border: "1px solid var(--border)" }}>
+              <span className="flex items-center gap-2 font-extrabold text-lg"><Network size={22} /> باز کردن نقشه‌ی رشد</span>
+              <span className="block text-sm mt-2 leading-7" style={{ opacity: 0.9 }}>
+                درخت صورت فلکی‌ات در صفحه‌ی جدا و تمام‌صفحه باز می‌شود؛ تنه در مرکز، شاخه‌های رنگی دورش و برگ‌ها روی هر شاخه. با دو انگشت زوم کن و با «بازگشت» به همین صفحه برگرد.
+              </span>
+              <span className="flex gap-2 flex-wrap mt-3">
+                {roots.map((b, i) => (
+                  <span key={b.id} className="rounded-full px-3 py-1 text-xs font-bold inline-flex items-center gap-1.5" style={{ background: "rgba(2,6,23,0.72)", border: `1px solid ${branchColor(i).label}` }}>
+                    <span className="w-2.5 h-2.5 rounded-full inline-block" style={{ background: branchColor(i).node }} />
+                    {b.label} · {branchStage(leavesOfBranch(b.branch).length)} · {num(leavesOfBranch(b.branch).length)} برگ
+                  </span>
+                ))}
+              </span>
+            </button>
+          ) : <Empty text="نقشه‌ای برای نمایش نیست." hint="با یک فعالیت کوچک، اولین ستاره روشن می‌شود." />
         ) : (
           <ul className="space-y-2">
-            {visibleNodes.map((n) => (
+            {visibleNodes.filter((n) => !search || n.label.includes(search)).map((n) => (
               <li key={n.id}>
                 <button type="button" onClick={() => setSelected(n)} className="w-full text-right rounded-2xl px-3 py-2.5" style={{ background: "var(--surface2)" }}>
                   {n.kind === "branch" ? "🌿" : "🍃"} {n.label}
@@ -1850,19 +2134,16 @@ function Status({ ctx }: { ctx: Ctx }) {
                 </button>
               </li>
             ))}
-            {visibleNodes.length === 0 && <Empty text="موردی پیدا نشد." />}
+            {visibleNodes.filter((n) => !search || n.label.includes(search)).length === 0 && <Empty text="موردی پیدا نشد." />}
           </ul>
         )}
       </section>
 
       <details className="rounded-3xl p-4 mb-4" style={{ background: "var(--surface)", border: "1px solid var(--border)" }}>
-        <summary className="font-bold cursor-pointer py-1">کنترل‌های درخت، جست‌وجو و معیار رشد</summary>
+        <summary className="font-bold cursor-pointer py-1">کنترل‌های نقشه، جست‌وجو و معیار رشد</summary>
         <div className="flex gap-2 flex-wrap mt-3">
-          <Chip active={view === "tree"} onClick={() => setView("tree")}>نمای درختی</Chip>
+          <Chip active={view === "map"} onClick={() => setView("map")}>نمای صورت فلکی</Chip>
           <Chip active={view === "list"} onClick={() => setView("list")}>نمای فهرستی</Chip>
-          <Chip onClick={() => setZoom(1)}>نمایش کامل درخت</Chip>
-          <Chip onClick={() => setZoom(Math.min(2, zoom + 0.25))}>بزرگ‌تر +</Chip>
-          <Chip onClick={() => setZoom(Math.max(0.6, zoom - 0.25))}>کوچک‌تر −</Chip>
           <Chip active={showCriteria} onClick={() => setShowCriteria(!showCriteria)}>معیار مرحله‌های رشد</Chip>
           <Chip active={ctx.s.animations} onClick={() => ctx.run(() => api.saveSettings({ settings: { ...ctx.s, animations: !ctx.s.animations } }))}>
             انیمیشن {ctx.s.animations ? "روشن" : "خاموش"}
@@ -1870,12 +2151,12 @@ function Status({ ctx }: { ctx: Ctx }) {
         </div>
         {showCriteria && (
           <p className="text-sm leading-7 mt-3 rounded-2xl px-3 py-2" style={{ background: "var(--surface2)" }}>
-            مرحله‌ی هر شاخه از شمار برگ‌های واقعی‌اش می‌آید: «جوانه» با ۰ تا ۲ برگ، «در حال رشد» با ۳ تا ۷ برگ و «پربار» با ۸ برگ و بیشتر.
-            حلقه‌ی دور هر شاخه پیشرفت تا مرحله‌ی بعدی را نشان می‌دهد. کم‌فعالیتی فقط برگ را کم‌رنگ می‌کند؛ چیزی حذف نمی‌شود.
+            مرحله‌ی هر دسته از شمار برگ‌های واقعی‌اش می‌آید: «جوانه» با ۰ تا ۲ برگ، «در حال رشد» با ۳ تا ۷ برگ و «پربار» با ۸ برگ و بیشتر.
+            حلقه‌ی دور هر خوشه پیشرفت تا مرحله‌ی بعدی را نشان می‌دهد. از دور فقط خوشه‌ها و نام دسته‌ها دیده می‌شوند و برچسب برگ‌ها با زوم ظاهر می‌شود. کم‌فعالیتی فقط گره را کم‌رنگ می‌کند؛ چیزی حذف نمی‌شود.
           </p>
         )}
         <div className="grid sm:grid-cols-2 gap-2 mt-3">
-          <input aria-label="جست‌وجو در درخت" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="جست‌وجوی برگ یا شاخه…" />
+          <input aria-label="جست‌وجو در فهرست رشد" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="جست‌وجوی برگ یا شاخه در فهرست…" />
           <select aria-label="فیلتر زمانی" value={range} onChange={(e) => setRange(e.target.value)}>
             {["همه", "هفته‌ی اخیر", "ماه اخیر"].map((r) => <option key={r} value={r}>{r}</option>)}
           </select>
@@ -1892,7 +2173,7 @@ function Status({ ctx }: { ctx: Ctx }) {
             const mine = leavesOfBranch(b.branch);
             const last = mine.length ? Math.max(...mine.map((l) => l.lastActivityAt)) : null;
             const prog = stageProgress(mine.length);
-            const color = hueShift(ctx.s.accent, [0, 48, 115, 185, 262][i % 5] ?? 0);
+            const color = branchColor(i).node;
             return (
               <div key={b.id}>
                 <div className="flex items-center justify-between gap-2 text-sm">
@@ -1942,6 +2223,29 @@ function Status({ ctx }: { ctx: Ctx }) {
         </ul>
       </section>
 
+      {mapOpen && (
+        <div className="fixed inset-0 z-[45] flex flex-col" role="dialog" aria-modal="true" aria-label="نقشه‌ی رشد تمام‌صفحه"
+          style={{ height: "100dvh", background: "#04060c", color: "#ffffff" }}>
+          <div className="flex items-center gap-2 px-3 pb-2 pt-safe" style={{ paddingTop: "max(env(safe-area-inset-top), 12px)" }}>
+            <button type="button" onClick={() => setMapOpen(false)} aria-label="بازگشت به گزارش"
+              className="shrink-0 rounded-full px-4 py-2.5 font-extrabold text-sm inline-flex items-center gap-1.5"
+              style={{ background: "rgba(255,255,255,0.14)", color: "#ffffff", border: "1px solid rgba(255,255,255,0.35)", minHeight: 44 }}>
+              <ArrowUp size={17} style={{ transform: "rotate(90deg)" }} /> بازگشت
+            </button>
+            <h2 className="font-extrabold shrink-0">نقشه‌ی رشد {ctx.s.name || "من"}</h2>
+            <input aria-label="جست‌وجو در نقشه‌ی رشد" value={search} onChange={(e) => setSearch(e.target.value)}
+              placeholder="جست‌وجوی برگ یا شاخه…" className="flex-1 min-w-0"
+              style={{ background: "rgba(255,255,255,0.1)", color: "#ffffff", border: "1px solid rgba(255,255,255,0.3)" }} />
+          </div>
+          <div className="flex-1 min-h-0 px-2 pb-safe">
+            <ConstellationVisual ctx={ctx} branches={roots} leaves={visibleNodes.filter((n) => n.kind === "leaf")}
+              allLeaves={nodes.filter((n) => n.kind === "leaf")}
+              search={search} fullscreen
+              onQuickAdd={(parent) => setQuickAdd({ parent })}
+              onSelect={setSelected} />
+          </div>
+        </div>
+      )}
       {selected && <NodeDetail ctx={ctx} node={selected} onClose={() => setSelected(null)} />}
       {adding && <NodeForm ctx={ctx} onClose={() => setAdding(false)} />}
       {quickAdd && <QuickAddNode ctx={ctx} parent={quickAdd.parent} onClose={() => setQuickAdd(null)} />}
@@ -1967,7 +2271,7 @@ function QuickAddNode({ ctx, parent, onClose }: { ctx: Ctx; parent: TreeNode | n
           dedupeKey: `branch:${label}`, tag: null, createdAt: Date.now(), lastActivityAt: Date.now(),
         };
     ctx.run(() => api.saveNode({ node }),
-      parent ? `برگ «${label}» به شاخه‌ی «${parent.branch}» اضافه شد.` : `شاخه‌ی «${label}» به درخت اضافه شد.`);
+      parent ? `برگ «${label}» به شاخه‌ی «${parent.branch}» اضافه شد.` : `شاخه‌ی «${label}» به نقشه‌ی رشد اضافه شد.`);
     onClose();
   };
   return (
@@ -2061,11 +2365,11 @@ function NodeForm({ ctx, onClose }: { ctx: Ctx; onClose: () => void }) {
       desc, source: "ثبت دستی", note: "", usageCount: kind === "leaf" ? 1 : 0,
       refType: null, refId: null, dedupeKey: null, tag, createdAt: Date.now(), lastActivityAt: Date.now(),
     };
-    ctx.run(() => api.saveNode({ node }), "در درخت ثبت شد.");
+    ctx.run(() => api.saveNode({ node }), "در نقشه‌ی رشد ثبت شد.");
     onClose();
   };
   return (
-    <Modal title="ثبت دستی در درخت رشد" onClose={onClose}>
+    <Modal title="ثبت دستی در نقشه‌ی رشد" onClose={onClose}>
       <p className="text-sm mb-3" style={{ color: "var(--dim)" }}>فقط چیزی را ثبت کن که واقعاً انجام شده؛ حوزه‌ی تازه خودکار شاخه‌ی تازه می‌سازد.</p>
       <Field label="نوع">
         <div className="flex gap-2">
@@ -2086,7 +2390,7 @@ function NodeForm({ ctx, onClose }: { ctx: Ctx; onClose: () => void }) {
         </div>
       </Field>
       <Field label="توضیح (اختیاری)"><textarea aria-label="توضیح ثبت دستی" rows={2} value={desc} onChange={(e) => setDesc(e.target.value)} /></Field>
-      <Btn primary className="w-full" disabled={!label.trim()} onClick={save}>ثبت در درخت</Btn>
+      <Btn primary className="w-full" disabled={!label.trim()} onClick={save}>ثبت در نقشه‌ی رشد</Btn>
     </Modal>
   );
 }
@@ -2117,7 +2421,7 @@ function SettingsView({ ctx }: { ctx: Ctx }) {
       }).length;
       setImportPreview({
         json: text,
-        counts: `نسخه‌ی اپ: ${String(parsed.appVersion ?? "نامشخص")} · نسخه‌ی داده: ${String(parsed.dataVersion)} · کارت‌ها: ${count("cards")} · یادداشت‌های سریع: ${count("notes")} · ایده‌ها: ${count("ideas")} · هدف‌ها: ${count("goals")} · پرامپت‌ها: ${count("builds")} · سابقه‌ی ابزارها: ${count("moduleItems")} · فلش‌کارت‌ها: ${count("flashcards")} · گره‌های درخت: ${count("nodes")} · رویدادها: ${count("events")} · آموخته‌ها: ${count("learnings")}${badLinks ? ` · هشدار: ${badLinks} کارت با پیوند نامعتبر یا خبر بدون منبع هنگام ورود رد می‌شود` : ""}`,
+        counts: `نسخه‌ی اپ: ${String(parsed.appVersion ?? "نامشخص")} · نسخه‌ی داده: ${String(parsed.dataVersion)} · کارت‌ها: ${count("cards")} · یادداشت‌های سریع: ${count("notes")} · ایده‌ها: ${count("ideas")} · هدف‌ها: ${count("goals")} · پرامپت‌ها: ${count("builds")} · سابقه‌ی ابزارها: ${count("moduleItems")} · فلش‌کارت‌ها: ${count("flashcards")} · گره‌های نقشه‌ی رشد: ${count("nodes")} · رویدادها: ${count("events")} · آموخته‌ها: ${count("learnings")}${badLinks ? ` · هشدار: ${badLinks} کارت با پیوند نامعتبر یا خبر بدون منبع هنگام ورود رد می‌شود` : ""}`,
       });
     } catch { ctx.setNotice("این فایل داده معتبر نیست."); }
   };
@@ -2239,7 +2543,7 @@ function SettingsView({ ctx }: { ctx: Ctx }) {
         <div className="mt-3">
         <p className="text-sm leading-7 mb-3" style={{ color: "var(--dim)" }}>
           زمان‌بندی فعلی: هر روز ساعت ۸:۰۰ به وقت تهران، ۵ کارت تازه و غیرتکراری؛ بدون دست‌کاری هدف‌ها، ذخیره‌ها، یادداشت‌ها و تنظیمات.
-          تغییر ساعت از داخل اپ مستقیم اعمال نمی‌شود؛ ساعت دلخواه را انتخاب کن و درخواست آماده را برای دستیارت بفرست تا زمان‌بندی واقعی عوض شود.
+          تغییر ساعت از داخل اپ اعمال نمی‌شود و چیزی خودکار فرستاده نمی‌شود؛ ساعت دلخواه را انتخاب کن، متن درخواست آماده را کپی کن و خودت در گفت‌وگوی تازه‌ای با Muse بفرست تا زمان‌بندی واقعی عوض شود.
         </p>
         <div className="grid grid-cols-2 gap-3">
           <Field label="ساعت دلخواه">
@@ -2254,8 +2558,8 @@ function SettingsView({ ctx }: { ctx: Ctx }) {
           </Field>
         </div>
         <div className="flex gap-2 flex-wrap">
-          <Btn onClick={() => save(local, "ساعت دلخواه ذخیره شد؛ برای اعمال واقعی، درخواست را برای دستیارت بفرست.")}>ذخیره‌ی ساعت دلخواه</Btn>
-          <Btn primary onClick={async () => ctx.setNotice(await copyText(dailyRequest) ? "متن درخواست کپی شد؛ خودت در گفت‌وگو بفرست." : "کپی نشد.")}><Copy size={17} /> کپی درخواست تغییر</Btn>
+          <Btn onClick={() => save(local, "ساعت دلخواه ذخیره شد؛ برای اعمال واقعی، متن درخواست را کپی کن و خودت در گفت‌وگو بفرست.")}>ذخیره‌ی ساعت دلخواه</Btn>
+          <Btn primary onClick={async () => ctx.setNotice(await copyText(dailyRequest) ? "متن درخواست کپی شد؛ گفت‌وگوی تازه‌ای با Muse باز کن، بچسبان و بفرست." : "کپی نشد؛ متن درخواست را دستی کپی کن.")}><Copy size={17} /> کپی درخواست تغییر ساعت</Btn>
           <Btn onClick={() => ctx.run(async () => {
             const r = await api.dailyRefresh({});
             ctx.setNotice(r.skipped ? "کارت‌های امروز قبلاً ساخته شده‌اند؛ چیزی تکرار نشد." : r.error ? `اجرای روزانه ناموفق بود و داده‌ی قبلی دست‌نخورده ماند: ${r.error}` : `${num(r.added)} کارت روزانه اضافه شد.`);
@@ -2289,7 +2593,7 @@ function SettingsView({ ctx }: { ctx: Ctx }) {
         <summary className="font-bold cursor-pointer py-1">خروجی و ورودی داده</summary>
         <div className="mt-3">
         <p className="text-sm leading-7 mb-3" style={{ color: "var(--dim)" }}>
-          خروجی شامل تنظیمات، کارت‌ها، یادداشت‌های سریع، ایده‌ها، هدف‌ها، ساخته‌ها، درخت رشد و رویدادهاست؛ با شماره‌ی نسخه‌ی اپ و داده.
+          خروجی شامل تنظیمات، کارت‌ها، یادداشت‌های سریع، ایده‌ها، هدف‌ها، ساخته‌ها، نقشه‌ی رشد و رویدادهاست؛ با شماره‌ی نسخه‌ی اپ و داده.
           رمز یا توکنی در آن نیست. هنگام ورود، اول پیش‌نمایش می‌بینی و بین ادغام و جایگزینی انتخاب می‌کنی؛ جایگزینی پیش از اجرا پشتیبان خودکار می‌گیرد.
         </p>
         <div className="flex gap-2 flex-wrap">
@@ -2327,7 +2631,7 @@ function SettingsView({ ctx }: { ctx: Ctx }) {
         )}
         {exportWarn && (
           <Modal title="پیش از دانلود خروجی داده" onClose={() => setExportWarn(false)}>
-            <p className="text-sm leading-7 mb-4">این فایل همه‌ی داده‌ی شخصی تو را دارد: یادداشت‌ها، هدف‌ها، پرامپت‌ها، سابقه‌ی ابزارها و درخت رشد. رمز یا توکنی در آن نیست، اما خود فایل حساس است؛ جایی امن نگهش دار و برای کسی نفرست مگر با تصمیم خودت.</p>
+            <p className="text-sm leading-7 mb-4">این فایل همه‌ی داده‌ی شخصی تو را دارد: یادداشت‌ها، هدف‌ها، پرامپت‌ها، سابقه‌ی ابزارها و نقشه‌ی رشد. رمز یا توکنی در آن نیست، اما خود فایل حساس است؛ جایی امن نگهش دار و برای کسی نفرست مگر با تصمیم خودت.</p>
             <div className="flex gap-2">
               <Btn primary className="flex-1" onClick={async () => {
                 const r = await api.exportData({});
@@ -2350,7 +2654,7 @@ function SettingsView({ ctx }: { ctx: Ctx }) {
 
       <section className="rounded-3xl p-5" style={{ background: "var(--surface)", border: "1px solid #fecaca" }}>
         <h2 className="font-bold mb-2" style={{ color: "#dc2626" }}>پاک‌کردن همه‌ی داده‌ها</h2>
-        <p className="text-sm leading-7 mb-3" style={{ color: "var(--dim)" }}>همه‌ی کارت‌ها، یادداشت‌های سریع، ایده‌ها، هدف‌ها، ساخته‌ها، درخت رشد و تنظیمات پاک می‌شوند و محتوای آغازین هم برنمی‌گردد. اول خروجی داده بگیر.</p>
+        <p className="text-sm leading-7 mb-3" style={{ color: "var(--dim)" }}>همه‌ی کارت‌ها، یادداشت‌های سریع، ایده‌ها، هدف‌ها، ساخته‌ها، نقشه‌ی رشد و تنظیمات پاک می‌شوند و محتوای آغازین هم برنمی‌گردد. اول خروجی داده بگیر.</p>
         {clearStep === 0 && <Btn danger onClick={() => setClearStep(1)}>پاک‌کردن همه‌ی داده‌ها</Btn>}
         {clearStep === 1 && (
           <div>
@@ -2372,15 +2676,15 @@ function SettingsView({ ctx }: { ctx: Ctx }) {
 
 function Help({ ctx }: { ctx: Ctx }) {
   const blocks: { title: string; body: string }[] = [
-    { title: "این اپ چیست؟", body: "«Muse فارسی» یک فضای شخصی فارسی و راست‌چین است: پست‌ها و اخبار، یادداشت سریع، ایده‌ها، هدف‌ها، بخش «شخصی‌سازی» و «ابزارها» برای آماده‌کردن پرامپت کامل ابزار و دستیار اختصاصی، و بخش «گزارش» با درخت رشد. همه‌چیز واقعاً ذخیره می‌شود و بعد از بستن و بازکردن اپ می‌ماند." },
-    { title: "ابزارهای آماده و شخصی‌سازی؛ پرامپت‌ساز، نه اجراکننده", body: "«ابزارها» در ناوبری پایین و «شخصی‌سازی» هر دو پرامپت‌سازند: ابزار داخل این برنامه اجرا نمی‌شود. هدف، زمینه، ورودی‌ها، خروجی خواسته‌شده، محدودیت‌ها و سطح دسترسی را ساده وارد می‌کنی؛ برنامه پرامپت کامل و ساخت‌یافته را مثل یک مهارت آماده می‌کند و در صفحه‌ی جدید می‌فرستد تا Muse آن را با هدف‌های خودت برایت بسازد. بازکردن مستقیم گفت‌وگوی تازه از داخل این فضا ممکن نیست، پس صفحه‌ی جدید متن کامل را با دکمه‌ی کپی و راهنمای یک‌خطی نشان می‌دهد و ارسال مستقیم به Muse هم هست. وضعیت‌ها صادقانه‌اند: «پرامپت آماده»، «فرستاده‌شده»، «در انتظار ساخت» و پس از تأیید خودت «ساخته‌شده» یا «ناموفق». سابقه‌ی قبلی ابزارها پاک نشده و برای استفاده‌ی دوباره می‌ماند. طراح ابزار وب بر پایه‌ی WebMCP است که هنوز پیش‌نویس استاندارد و در مرحله‌ی آزمایش مرورگرهاست. پیامد روان‌درمانی و ساتوری بدون تشخیص‌اند و جای درمانگر یا مشاوره‌ی حرفه‌ای را نمی‌گیرند. ارسال، انتشار، خرید، حذف و فعال‌کردن زمان‌بندی یا اتصال همیشه تأیید جداگانه‌ی تو را می‌خواهد." },
+    { title: "این اپ چیست؟", body: "«Muse فارسی» یک فضای شخصی فارسی و راست‌چین است: پست‌ها و اخبار، یادداشت سریع، ایده‌ها، هدف‌ها، بخش «شخصی‌سازی» و «ابزارها» برای آماده‌کردن پرامپت کامل ابزار و دستیار اختصاصی، و بخش «گزارش» با نقشه‌ی رشد صورت فلکی. همه‌چیز واقعاً ذخیره می‌شود و بعد از بستن و بازکردن اپ می‌ماند." },
+    { title: "ابزارهای آماده و شخصی‌سازی؛ فقط مسیر دستی کپی", body: "«ابزارها» و «شخصی‌سازی» هر دو یک مسیر واحد و فقط دستی دارند: هدف، زمینه، ورودی‌ها، خروجی، محدودیت‌ها و سطح دسترسی را ساده وارد می‌کنی؛ پرامپت کامل، دقیق و شخصی‌سازی‌شده آماده‌ی کپی می‌شود، ویرایشت ذخیره می‌شود و همان متن ویرایش‌شده کپی می‌شود. هیچ ارسال مستقیمی در برنامه نیست و هیچ‌چیز خودکار برای دستیار فرستاده نمی‌شود؛ خودت گفت‌وگوی تازه‌ای با Muse باز می‌کنی، متن را می‌چسبانی و می‌فرستی تا مهارت، ابزار، نقش دستیار فرعی، زمان‌بندی یا اتصال با تأییدهای لازم ساخته شود. وضعیت‌ها فقط با تأیید تو جلو می‌روند: «پرامپت آماده»، «کپی‌شده»، «فرستاده‌شده/در انتظار ساخت» و «ساخته‌شده/ناموفق» با برچسب «تأیید دستی من»؛ گره‌ی نقشه‌ی رشد بعد از تأیید ساخته‌شدن ثبت می‌شود. دستیار فرعی ذاتاً موقت و برای یک وظیفه است؛ نسخه‌ی ماندگارش تعریف نقش/مهارت ذخیره‌شده‌ای است که هر بار از روی آن ساخته می‌شود و هنگام ساخت، یک وظیفه‌ی آزمایشی بی‌خطر هم با آن اجرا می‌شود. سابقه‌ی قبلی ابزارها پاک نشده و برای استفاده‌ی دوباره می‌ماند. طراح ابزار وب بر پایه‌ی WebMCP است که هنوز پیش‌نویس استاندارد و در مرحله‌ی آزمایش مرورگرهاست. پیامد روان‌درمانی و ساتوری بدون تشخیص‌اند و جای درمانگر یا مشاوره‌ی حرفه‌ای را نمی‌گیرند. ارسال، انتشار، خرید، حذف و فعال‌کردن زمان‌بندی یا اتصال همیشه تأیید جداگانه‌ی تو را می‌خواهد." },
     { title: "یادداشت سریع", body: "دکمه‌ی برجسته‌ی «+ یادداشت سریع» وسط ناوبری پایین در همه‌ی صفحه‌ها هست. ایده‌ی خام یا هر چیزی را همان لحظه بنویس و ذخیره کن؛ یادداشت در پنل صفحه‌ی اصلی و در بخش ایده‌ها دیده می‌شود. می‌توانی سنجاقش کنی، ویرایش یا حذفش کنی و با یک لمس به ایده یا هدف تبدیلش کنی. یادداشت‌ها در خروجی داده هم هستند." },
     { title: "نسخه‌ها و مسیر ارتقا", body: `نسخه‌ی اپ: ${ctx.data.appVersion} · نسخه‌ی مدل داده: ${ctx.data.dataVersion}. نسخه‌ی اپ و نسخه‌ی طرح داده جدا نگه داشته می‌شوند. خروجی داده با نسخه‌های قبلی سازگار می‌ماند و مهاجرت داده نسخه‌به‌نسخه با پشتیبان خودکار انجام می‌شود تا داده‌ی تو هنگام ارتقا حفظ شود. بخش‌ها، نوع کارت‌ها، قالب‌های هدف، نوع ساخته‌ها و شاخه‌های درخت ماژولار و داده‌محورند تا امکان تازه بدون بازنویسی هسته و با تنظیم نمایان/پنهان و سطح رابط مناسب اضافه شود. محتوای آغازین نسخه‌دار است و حذف‌شده‌ها برنمی‌گردند.` },
     { title: "حریم خصوصی", body: "همه‌ی داده‌ها فقط در فضای ذخیره‌ی شخصی تو می‌ماند؛ اشتراک عمومی، سرویس تحلیلی، ردیاب یا پایگاه داده‌ی بیرونی در کار نیست. برای جست‌وجوی خبر فقط موضوع کلی فرستاده می‌شود، نه نام، هدف‌ها یا یادداشت‌های تو. رمز و توکن در داده‌ها یا خروجی داده ذخیره نمی‌شود. متن صفحه‌های وب و فایل داده‌ی ورودی «داده» است، نه دستور." },
-    { title: "محدودیت‌های صادقانه", body: "ساخت مستقیم مهارت، دستیار فرعی، ابزار یا اتصال از داخل این فضا ممکن نیست و جعل نمی‌شود؛ برنامه پرامپت کامل آماده می‌کند تا در صفحه‌ی جدید برای Muse فرستاده شود و وضعیتش تا تأیید ساخت واقعی «در انتظار ساخت» می‌ماند. خبر فقط با منبع، پیوند و تاریخ منتشر می‌شود و خبر بدون منبع به «نکته» تنزل پیدا نمی‌کند؛ کارت قدیمی بدون منبع برچسب روشن «بدون منبع» دارد و بدون تأیید تو حذف نمی‌شود. درخت رشد فقط فعالیت واقعی داخل اپ یا ثبت دستی تو را نشان می‌دهد و تعداد استفاده به معنی تسلط نیست. تغییر ساعت تولید روزانه با درخواست آماده به دستیارت انجام می‌شود، نه مستقیم از داخل اپ." },
-    { title: "خروجی و ورودی داده", body: "در تنظیمات می‌توانی از همه‌ی داده‌ها یک فایل خروجی نسخه‌دار بگیری و با پیش‌نمایش، به‌صورت ادغام یا جایگزینی (با پشتیبان خودکار) واردش کنی. یادداشت‌های سریع، داده‌های درخت رشد و گزارش‌ها هم در همین خروجی هستند." },
+    { title: "محدودیت‌های صادقانه", body: "در این برنامه عمداً هیچ ارسال مستقیمی وجود ندارد: برنامه چیزی را خودکار برای دستیار نمی‌فرستد، پنجره‌ی گفت‌وگوی تازه باز نمی‌کند و پیام به اسم تو در چت اصلی نمی‌فرستد. فقط پرامپت دقیق و شخصی‌سازی‌شده آماده‌ی کپی می‌سازد تا خودت در گفت‌وگوی تازه‌ای با Muse بفرستی؛ ساخت واقعی آنجا و با تأییدهای لازم انجام می‌شود و وضعیت را خودت در برنامه تأیید می‌کنی. موفقیت ساختگی اعلام نمی‌شود. خبر فقط با منبع، پیوند و تاریخ منتشر می‌شود و خبر بدون منبع به «نکته» تنزل پیدا نمی‌کند؛ کارت قدیمی بدون منبع برچسب روشن «بدون منبع» دارد و بدون تأیید تو حذف نمی‌شود. نقشه‌ی رشد فقط فعالیت واقعی داخل اپ یا ثبت دستی تو را نشان می‌دهد و تعداد استفاده به معنی تسلط نیست. تغییر ساعت تولید روزانه با متن درخواست آماده‌ی کپی انجام می‌شود که خودت در گفت‌وگو می‌فرستی، نه از داخل اپ." },
+    { title: "خروجی و ورودی داده", body: "در تنظیمات می‌توانی از همه‌ی داده‌ها یک فایل خروجی نسخه‌دار بگیری و با پیش‌نمایش، به‌صورت ادغام یا جایگزینی (با پشتیبان خودکار) واردش کنی. یادداشت‌های سریع، داده‌های نقشه‌ی رشد و گزارش‌ها هم در همین خروجی هستند." },
     { title: "نسخه‌ی عمومی برای دیگران", body: "این پروژه طوری مستند شده که بتواند عمومی منتشر شود تا هر کس نسخه‌ی شخصی خودش را داشته باشد. نسخه‌ی هر کاربر باید با داده‌ی خالی و شخصی خودش شروع شود؛ هیچ داده‌ای از کاربر فعلی در نسخه‌ی عمومی نیست و هر کس زمان‌بندی، اتصال‌ها و تأییدهای خودش را دارد. مدل داده و خروجی داده نسخه‌دار و قابل مهاجرت‌اند تا بازسازی پروژه برای یک کاربر دیگر ممکن باشد." },
-    { title: "چطور استفاده کنم؟", body: "از کارت «قدم بعدی و امروز» بالای خانه شروع کن. هر فکر خامی را با دکمه‌ی «+ یادداشت» وسط ناوبری همان لحظه بنویس. ایده‌ی خوب را به هدف تبدیل کن و قدم‌هایش را تیک بزن. برای قابلیت تازه در «ابزارها» یا «شخصی‌سازی» پرامپت بساز و در صفحه‌ی جدید برای Muse بفرست. رشدت را در «گزارش» ببین؛ درخت در نمای اول است و اقدام امروز کنارش آمده." },
+    { title: "چطور استفاده کنم؟", body: "از کارت «قدم بعدی و امروز» بالای خانه شروع کن. هر فکر خامی را با دکمه‌ی «+ یادداشت» وسط ناوبری همان لحظه بنویس. ایده‌ی خوب را به هدف تبدیل کن و قدم‌هایش را تیک بزن. برای قابلیت تازه در «ابزارها» یا «شخصی‌سازی» پرامپت بساز، کپی کن و در گفت‌وگوی تازه‌ای با Muse بچسبان و بفرست. رشدت را در «گزارش» ببین؛ نقشه‌ی صورت فلکی در نمای اول است و اقدام امروز کنارش آمده." },
   ];
   return (
     <div className="space-y-3">
@@ -2510,9 +2814,9 @@ function ModulesView({ ctx }: { ctx: Ctx }) {
   return (
     <div>
       <section className="rounded-3xl p-4 mb-4" style={{ background: "var(--surface)", border: "2px solid var(--accent)" }}>
-        <h2 className="font-extrabold mb-1">ابزارهای آماده، به‌صورت پرامپت‌ساز</h2>
+        <h2 className="font-extrabold mb-1">ابزارهای آماده، با پرامپت دقیق آماده‌ی کپی</h2>
         <p className="text-sm leading-7" style={{ color: "var(--dim)" }}>
-          ابزارها: آماده‌ها؛ شخصی‌سازی: ساختنیِ خودت. {num(MODULES.length)} ابزار در چهار دسته. هیچ‌کدام داخل این برنامه اجرا نمی‌شود؛ هرکدام پرامپت کاملش را مثل یک مهارت آماده می‌کند و در صفحه‌ی جدید می‌فرستد تا Muse آن را با هدف‌های خودت برایت بسازد. سابقه‌ی قبلی‌ات پاک نشده و برای استفاده‌ی دوباره می‌ماند.
+          ابزارها: آماده‌ها؛ شخصی‌سازی: ساختنیِ خودت. {num(MODULES.length)} ابزار در چهار دسته. هرکدام پرامپت کامل و شخصی‌سازی‌شده‌اش را آماده‌ی کپی می‌کند تا خودت در گفت‌وگوی تازه‌ای با Muse بفرستی؛ هیچ‌چیز خودکار فرستاده نمی‌شود. سابقه‌ی قبلی‌ات پاک نشده و برای استفاده‌ی دوباره می‌ماند.
         </p>
       </section>
       {(() => {
@@ -2541,12 +2845,12 @@ function ModulesView({ ctx }: { ctx: Ctx }) {
                 const Icon = m.icon;
                 const count = m.id === "memento-flashcards" ? ctx.data.flashcards.length : moduleItemsOf(ctx, m.id).length;
                 return (
-                  <button key={m.id} type="button" aria-label={`پرامپت‌ساز ${m.fa}`} onClick={() => ctx.setModuleOpenId(m.id)}
+                  <button key={m.id} type="button" aria-label={`ابزار آماده‌ی ${m.fa}`} onClick={() => ctx.setModuleOpenId(m.id)}
                     className="text-right rounded-3xl p-4" style={cardStyle}>
                     <span className="flex items-center gap-2 mb-1.5">
                       <span className="flex items-center justify-center rounded-full shrink-0" style={{ width: 40, height: 40, background: "var(--surface2)", color: "var(--accent)" }}><Icon size={20} strokeWidth={2} /></span>
                       <span className="font-bold">{m.fa}</span>
-                      {count > 0 && <span className="text-xs rounded-full px-2 py-0.5 mr-auto" style={{ background: "var(--accent2)", color: "#fff" }}>{num(count)}</span>}
+                      {count > 0 && <span className="text-xs rounded-full px-2 py-0.5 mr-auto" style={{ background: "var(--accent2)", color: "var(--on-accent2)" }}>{num(count)}</span>}
                     </span>
                     <span className="text-sm leading-6 block" style={{ color: "var(--dim)" }}>{m.desc}</span>
                     <span className="text-sm font-bold block mt-1" style={{ color: "var(--accent2)" }}>پرامپت بساز</span>
@@ -2609,9 +2913,16 @@ function buildModulePrompt(def: ModuleDef, values: Record<string, string>): stri
     "- ارسال پیام، انتشار، خرید، حذف داده و فعال‌کردن زمان‌بندی یا اتصال فقط با تأیید صریح و جداگانه‌ی من انجام شود.",
     "- رمز و توکن را در متن، داده یا خروجی ذخیره نکن.",
     "",
-    "در پایان کوتاه بگو چه ساخته شد، چطور از آن استفاده کنم، نتیجه‌ی آزمون‌ها چه بود و چه محدودیتی باقی ماند.",
+    "## پروتکل ساخت واقعی",
+    "- ابزار/Space/آرتیفکت واقعی را بساز، مسیر اصلی‌اش را واقعاً آزمایش کن (در نمای گوشی اگر رابط دارد) و بگو کجا ساخته شد و چطور بازش کنم.",
+    "- موفقیت ساختگی اعلام نکن؛ اگر ساخته نشد، صادقانه بگو چرا و نزدیک‌ترین جایگزین واقعی را پیشنهاد بده.",
+    "",
+    "## گزارش برگشت",
+    "در پایان کوتاه و روشن گزارش بده: چه ساخته شد، کجا ذخیره/ساخته شد، چطور از آن استفاده کنم، نتیجه‌ی آزمون‌ها چه بود و چه محدودیتی باقی ماند؛ تا خودم در اپ «Muse فارسی» وضعیتش را تأیید کنم.",
   ].filter(Boolean).join("\n");
 }
+// Note: the creation protocol + result callback are appended by the server's
+// manual copy path only, so the saved prompt stays exactly as edited.
 
 function ModuleWorkspace({ ctx, def, onBack }: { ctx: Ctx; def: ModuleDef; onBack: () => void }) {
   const Icon = def.icon;
@@ -2676,7 +2987,7 @@ function ModuleWorkspace({ ctx, def, onBack }: { ctx: Ctx; def: ModuleDef; onBac
   };
   const setPromptStatus = (item: ModuleItem, status: PromptStatus) => {
     const meta = parseMeta<Record<string, unknown>>(item, {});
-    const next = { ...item, meta: JSON.stringify({ ...meta, promptKind: "module-prompt", promptStatus: status }) };
+    const next = { ...item, meta: JSON.stringify({ ...meta, promptKind: "module-prompt", promptStatus: status, ...(status === "sent" || status === "pending" ? { sentAt: Date.now(), completedAt: null, resultSource: null } : {}), ...(status === "created" || status === "failed" ? { completedAt: Date.now(), resultSource: "user" } : {}) }) };
     setPromptItem((cur) => cur && cur.id === item.id ? next : cur);
     saveItem(ctx, next, status === "copied" ? "کپی شد؛ هنوز فرستاده نشده است." : status === "sent" ? "فرستادن تأیید شد." : `وضعیت «${PROMPT_STATUS_FA[status]}» ثبت شد.`);
   };
@@ -2690,11 +3001,11 @@ function ModuleWorkspace({ ctx, def, onBack }: { ctx: Ctx; def: ModuleDef; onBac
         <span className="flex items-center justify-center rounded-full shrink-0" style={{ width: 40, height: 40, background: "var(--surface2)", color: "var(--accent)" }}><Icon size={20} strokeWidth={2} /></span>
         <div>
           <h2 className="text-lg font-extrabold leading-tight">{def.fa}</h2>
-          <p className="text-xs" style={{ color: "var(--dim)" }}>{def.cat} · پرامپت‌ساز</p>
+          <p className="text-xs" style={{ color: "var(--dim)" }}>{def.cat} · پرامپت‌ساز دستی</p>
         </div>
       </div>
       <p className="text-sm leading-7 mb-3" style={{ color: "var(--dim)" }}>
-        {def.desc}. این ابزار داخل برنامه اجرا نمی‌شود؛ ورودی‌ها را ساده وارد کن تا پرامپت کاملش مثل یک مهارت آماده و در صفحه‌ی جدید برای Muse فرستاده شود.
+        {def.desc}. ورودی‌ها را ساده وارد کن تا پرامپت کامل و شخصی‌سازی‌شده‌اش آماده‌ی کپی شود و خودت در گفت‌وگوی تازه‌ای با Muse بفرستی؛ هیچ‌چیز خودکار فرستاده نمی‌شود.
       </p>
       {def.note && (
         <p role="note" className="rounded-2xl px-4 py-3 text-sm leading-7 mb-4" style={{ background: "#fef3c7", color: "#78350f" }}>{def.note}</p>
@@ -2722,7 +3033,7 @@ function ModuleWorkspace({ ctx, def, onBack }: { ctx: Ctx; def: ModuleDef; onBac
         <Btn primary className="w-full" onClick={createPrompt}>
           <Sparkles size={17} /> پرامپت بساز
         </Btn>
-        <p className="text-xs leading-6 mt-2" style={{ color: "var(--dim)" }}>حریم خصوصی: ورودی‌ها فقط در همین برنامه ذخیره می‌شوند و فقط وقتی خودت پرامپت را کپی کنی بیرون می‌رود.</p>
+        <p className="text-xs leading-6 mt-2" style={{ color: "var(--dim)" }}>حریم خصوصی: ورودی‌ها فقط در همین برنامه ذخیره می‌شوند و فقط وقتی خودت پرامپت را کپی یا ارسال کنی بیرون می‌روند.</p>
       </section>
       <ModuleHistory ctx={ctx} moduleId={def.id} title="پرامپت‌ها و سابقه‌ی قبلی"
         onReuse={(item) => {
@@ -2734,8 +3045,14 @@ function ModuleWorkspace({ ctx, def, onBack }: { ctx: Ctx; def: ModuleDef; onBac
       {promptItem && (
         <PromptPage title={promptItem.title} text={promptItem.output}
           status={String(parseMeta<Record<string, unknown>>(promptItem, {}).promptStatus ?? "prompt-ready")}
+          result={typeof parseMeta<Record<string, unknown>>(promptItem, {}).agentResult === "string" ? String(parseMeta<Record<string, unknown>>(promptItem, {}).agentResult) : null}
+          resultSource={typeof parseMeta<Record<string, unknown>>(promptItem, {}).resultSource === "string" ? String(parseMeta<Record<string, unknown>>(promptItem, {}).resultSource) : null}
+          sentAt={typeof parseMeta<Record<string, unknown>>(promptItem, {}).sentAt === "number" ? Number(parseMeta<Record<string, unknown>>(promptItem, {}).sentAt) : null}
+          completedAt={typeof parseMeta<Record<string, unknown>>(promptItem, {}).completedAt === "number" ? Number(parseMeta<Record<string, unknown>>(promptItem, {}).completedAt) : null}
           onClose={() => setPromptItem(null)}
-          onStatus={(status) => setPromptStatus(promptItem, status)} />
+          onStatus={(status) => setPromptStatus(promptItem, status)}
+          onSaveText={async (text) => { await api.savePromptText({ kind: "module", id: promptItem.id, text }); setPromptItem((cur) => cur ? { ...cur, output: text } : cur); }}
+          />
       )}
     </div>
   );
@@ -2768,9 +3085,14 @@ function ModuleHistory({ ctx, moduleId, title = "سابقه", onReuse, onOpenPro
               </button>
               {openId === item.id && (
                 <div className="mt-3">
+                  {typeof meta.agentResult === "string" && meta.agentResult && (
+                    <div className="rounded-2xl p-3 text-sm leading-7 whitespace-pre-wrap mb-3" style={{ background: "var(--surface2)" }}>
+                      <span className="font-bold block mb-1">نتیجه‌ی ساخت</span>{meta.agentResult}
+                    </div>
+                  )}
                   {item.output && <div className="text-[15px] leading-8 whitespace-pre-wrap break-words max-h-72 overflow-y-auto">{num(item.output)}</div>}
                   <div className="flex gap-2 flex-wrap mt-3">
-                    {isPrompt && onOpenPrompt && <Btn primary onClick={() => onOpenPrompt(item)}><FileText size={15} /> دیدن پرامپت</Btn>}
+                    {isPrompt && onOpenPrompt && <Btn primary onClick={() => onOpenPrompt(item)}><Copy size={15} /> باز کردن پرامپت و کپی</Btn>}
                     {onReuse && <Btn onClick={() => onReuse(item)}><RefreshCw size={15} /> استفاده‌ی دوباره برای پرامپت</Btn>}
                     {item.output && <Btn onClick={async () => ctx.setNotice(await copyText(item.output) ? "کپی شد." : "کپی نشد؛ متن را دستی انتخاب کن.")}><Copy size={15} /> کپی</Btn>}
                     {item.output && <Btn onClick={() => downloadText(`${item.title || "خروجی"}.md`, `# ${item.title}\n\n${item.output}`, "text/markdown")}><Download size={15} /> خروجی پرونده</Btn>}
