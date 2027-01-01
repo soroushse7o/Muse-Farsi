@@ -6,9 +6,10 @@ import { defineAction, z, type ActionsModule, type Ctx } from "@hatch/space-sdk"
 import { eq } from "drizzle-orm";
 import * as schema from "./schema";
 import { compareSemver, disconnectedSections, generationCapped, reviewSchedule, shouldAutoArchive, UNREAD_CAP } from "./logic";
+import { logEgress, settleCardBudget, unreadCount, type EgressEntry } from "./egress";
 
-export const APP_VERSION = "1.11.0";
-export const DATA_VERSION = 8;
+export const APP_VERSION = "1.12.0";
+export const DATA_VERSION = 9;
 
 const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
 const now = () => Date.now();
@@ -96,6 +97,10 @@ const settingsSchema = z.object({
   syncPaused: z.boolean().default(false),
   autoUpdateCheck: z.boolean().default(true),
   weeklyGoalId: z.string().nullable().default(null),
+  // «بدون خروج داده»: stops online card generation, separate from sync pause.
+  noEgress: z.boolean().default(false),
+  // Persisted «امروز نه» decisions for the current Tehran day.
+  skippedToday: z.object({ date: z.string(), ids: z.array(z.string()) }).default({ date: "", ids: [] }),
 });
 type Settings = z.infer<typeof settingsSchema>;
 
@@ -124,6 +129,9 @@ const cardSchema = z.object({
   personalSourceName: z.string().default(""),
   readAt: z.number().nullable().default(null),
   archivedAt: z.number().nullable().default(null),
+  // Held in the budget queue: stored honestly, not unread debt, released
+  // when unread space frees up.
+  heldAt: z.number().nullable().default(null),
 });
 const ideaSchema = z.object({
   ...syncFields,
@@ -152,8 +160,10 @@ const goalSchema = z.object({
     durationDays: z.number().int().min(1).max(365),
     dailyMinutes: z.number().int().min(1).max(600),
     practiceDays: z.array(z.number().int().min(0).max(6)).default([]),
+    paused: z.boolean().default(false),
     sessions: z.array(z.object({
       id: z.string(), dateIso: z.string(), title: z.string(), done: z.boolean(),
+      focus: z.string().default(""),
     })).default([]),
   }).nullable().default(null),
 });
@@ -242,6 +252,11 @@ type SyncLog = z.infer<typeof syncLogSchema>;
 type PersonalSource = z.infer<typeof sourceSchema>;
 
 const COLLECTIONS = ["cards", "ideas", "goals", "builds", "nodes", "events", "learnings", "notes", "moduleItems", "flashcards", "syncLogs", "sources"] as const;
+const egressSchema = z.object({
+  id: z.string(), at: z.number(),
+  kind: z.enum(["web-search", "inference", "update-check", "sync-write", "sync-read"]),
+  dest: z.string(), summary: z.string(),
+});
 type Collection = (typeof COLLECTIONS)[number] | "settings" | "backups";
 
 async function loadDocs<T>(ctx: Ctx, collection: Collection): Promise<T[]> {
@@ -264,6 +279,14 @@ async function putDoc(ctx: Ctx, collection: Collection, id: string, data: unknow
   } else {
     await db.insert(schema.docs).values({ id, collection, data: JSON.stringify(data), createdAt: t, updatedAt: t });
   }
+}
+function egressStore(ctx: Ctx) {
+  return {
+    put: (collection: string, id: string, data: unknown) => putDoc(ctx, collection as Collection, id, data),
+    load: <T,>(collection: string) => loadDocs<T>(ctx, collection as Collection),
+    remove: (id: string) => deleteDoc(ctx, id),
+    uid, now,
+  };
 }
 async function deleteDoc(ctx: Ctx, id: string) {
   const db = ctx.db<typeof schema>();
@@ -292,9 +315,9 @@ async function ensureSeed(ctx: Ctx) {
   }));
   for (const n of branchNodes) await putDoc(ctx, "nodes", n.id, n);
   const seedCards: Card[] = [
-    { ...NO_SYNC, id: uid(), kind: "نکته", title: "قدم کوچک، هر روز", body: "برای جلو رفتن لازم نیست هر روز جهش بزرگی بزنی؛ یک قدم کوچک و مشخص که امروز انجام شود، از برنامه‌ی بزرگِ فردا ارزشمندتر است. در بخش هدف‌ها قدم‌هایت را ریز کن و هر روز فقط یکی را تیک بزن.", topic: "بهره‌وری", sourceName: null, sourceUrl: null, publishedAt: null, createdAt: t, liked: false, saved: false, hidden: false, why: "محتوای آغازین عمومی؛ می‌توانی حذفش کنی و دیگر برنمی‌گردد.", dedupeKey: "seed-card-1", seedKey: "seed-card-1", personalSourceId: null, personalSourceName: "", readAt: null, archivedAt: null },
-    { ...NO_SYNC, id: uid(), kind: "پیشنهاد", title: "یک ابزار اختصاصی برای خودت بساز", body: "در بخش «شخصی‌سازی» می‌توانی با چند لمس پرامپت دقیق یک ابزار، مهارت یا دستیار فرعی را بسازی، کپی کنی و در گفت‌وگوی تازه‌ای با Muse بچسبانی و بفرستی.", topic: "شخصی‌سازی", sourceName: null, sourceUrl: null, publishedAt: null, createdAt: t - 1000, liked: false, saved: false, hidden: false, why: "محتوای آغازین عمومی برای آشنایی با اپ.", dedupeKey: "seed-card-2", seedKey: "seed-card-2", personalSourceId: null, personalSourceName: "", readAt: null, archivedAt: null },
-    { ...NO_SYNC, id: uid(), kind: "نکته", title: "مرور هفتگی نقشه‌ی رشد", body: "در بخش «گزارش» نقشه‌ی رشد صورت فلکی‌ات بر اساس فعالیت واقعی داخل اپ روشن‌تر می‌شود. هفته‌ای یک بار نگاهش کن، روی خوشه‌ها زوم کن و ببین کجا فعال بوده‌ای و قدم بعدی چیست.", topic: "رشد شخصی", sourceName: null, sourceUrl: null, publishedAt: null, createdAt: t - 2000, liked: false, saved: false, hidden: false, why: "محتوای آغازین عمومی برای آشنایی با اپ.", dedupeKey: "seed-card-3", seedKey: "seed-card-3", personalSourceId: null, personalSourceName: "", readAt: null, archivedAt: null },
+    { ...NO_SYNC, id: uid(), kind: "نکته", title: "قدم کوچک، هر روز", body: "برای جلو رفتن لازم نیست هر روز جهش بزرگی بزنی؛ یک قدم کوچک و مشخص که امروز انجام شود، از برنامه‌ی بزرگِ فردا ارزشمندتر است. در بخش هدف‌ها قدم‌هایت را ریز کن و هر روز فقط یکی را تیک بزن.", topic: "بهره‌وری", sourceName: null, sourceUrl: null, publishedAt: null, createdAt: t, liked: false, saved: false, hidden: false, why: "محتوای آغازین عمومی؛ می‌توانی حذفش کنی و دیگر برنمی‌گردد.", dedupeKey: "seed-card-1", seedKey: "seed-card-1", personalSourceId: null, personalSourceName: "", readAt: null, archivedAt: null, heldAt: null },
+    { ...NO_SYNC, id: uid(), kind: "پیشنهاد", title: "یک ابزار اختصاصی برای خودت بساز", body: "در بخش «شخصی‌سازی» می‌توانی با چند لمس پرامپت دقیق یک ابزار، مهارت یا دستیار فرعی را بسازی، کپی کنی و در گفت‌وگوی تازه‌ای با Muse بچسبانی و بفرستی.", topic: "شخصی‌سازی", sourceName: null, sourceUrl: null, publishedAt: null, createdAt: t - 1000, liked: false, saved: false, hidden: false, why: "محتوای آغازین عمومی برای آشنایی با اپ.", dedupeKey: "seed-card-2", seedKey: "seed-card-2", personalSourceId: null, personalSourceName: "", readAt: null, archivedAt: null, heldAt: null },
+    { ...NO_SYNC, id: uid(), kind: "نکته", title: "مرور هفتگی نقشه‌ی رشد", body: "در بخش «گزارش» نقشه‌ی رشد صورت فلکی‌ات بر اساس فعالیت واقعی داخل اپ روشن‌تر می‌شود. هفته‌ای یک بار نگاهش کن، روی خوشه‌ها زوم کن و ببین کجا فعال بوده‌ای و قدم بعدی چیست.", topic: "رشد شخصی", sourceName: null, sourceUrl: null, publishedAt: null, createdAt: t - 2000, liked: false, saved: false, hidden: false, why: "محتوای آغازین عمومی برای آشنایی با اپ.", dedupeKey: "seed-card-3", seedKey: "seed-card-3", personalSourceId: null, personalSourceName: "", readAt: null, archivedAt: null, heldAt: null },
   ];
   for (const c of seedCards) await putDoc(ctx, "cards", c.id, c);
   const seedIdeas: Idea[] = [
@@ -368,6 +391,9 @@ const normKey = (s: string) => s.trim().toLowerCase().replace(/\s+/g, " ").slice
 
 async function generateCardsInternal(ctx: Ctx, topic: string, count: number): Promise<{ added: number; error: string | null; fromSources: number; sourcesWithResults: number; capped: boolean }> {
   const settings = await getSettings(ctx);
+  if (settings.noEgress) {
+    return { added: 0, error: "حالت «بدون خروج داده» روشن است؛ تولید آنلاین کارت متوقف است و چیزی به بیرون فرستاده نشد.", fromSources: 0, sourcesWithResults: 0, capped: false };
+  }
   // Unread cap: never pile up a debt wall. Auto-archive stale unread first.
   {
     const all = await loadDocs<Card>(ctx, "cards");
@@ -400,6 +426,7 @@ async function generateCardsInternal(ctx: Ctx, topic: string, count: number): Pr
   })).default([]) });
   const runSearch = async (query: string): Promise<SearchResult[]> => {
     try {
+      await logEgress(egressStore(ctx), "web-search", "جست‌وجوی وب", `موضوع جست‌وجو: ${query}`);
       const r = await ctx.tool.web_search(query, { language_code: "fa" });
       // Only http/https result links may ever be stored/rendered.
       return searchSchema.parse(r.content ?? {}).results
@@ -453,6 +480,7 @@ async function generateCardsInternal(ctx: Ctx, topic: string, count: number): Pr
 
   let generated: z.infer<typeof genSchema>;
   try {
+    await logEgress(egressStore(ctx), "inference", "مدل زبانی", `ساخت کارت از ${results.length} نتیجه‌ی جست‌وجو و موضوع‌های کلی: ${topics.join("، ")}`);
     generated = await ctx.inference.complete(prompt, { schema: genSchema });
   } catch (e) {
     return { added: 0, error: e instanceof Error ? e.message : "تولید محتوا ناموفق بود", fromSources: 0, sourcesWithResults, capped: false };
@@ -483,7 +511,7 @@ async function generateCardsInternal(ctx: Ctx, topic: string, count: number): Pr
       why: g.why.slice(0, 300), dedupeKey, seedKey: null,
       personalSourceId: src?.personalSourceId ?? null,
       personalSourceName: src?.personalSourceName ?? "",
-      readAt: null, archivedAt: null,
+      readAt: null, archivedAt: null, heldAt: null,
     };
     await putDoc(ctx, "cards", card.id, card);
     added++;
@@ -529,7 +557,7 @@ async function generateCardsInternal(ctx: Ctx, topic: string, count: number): Pr
         dedupeKey: normKey(`${top.title}|${top.url}`), seedKey: null,
         personalSourceId: top.personalSourceId ?? null,
         personalSourceName: top.personalSourceName ?? "",
-        readAt: null, archivedAt: null,
+        readAt: null, archivedAt: null, heldAt: null,
       };
       await putDoc(ctx, "cards", card.id, card);
       added++; fromSources++;
@@ -827,6 +855,14 @@ async function migrateDataModel(ctx: Ctx): Promise<Settings> {
       if (parsed.success) await putDoc(ctx, "goals", String(raw.id), parsed.data);
     }
   }
+  if (s.schemaVersion < 9) {
+    // v8 -> v9: held-card queue field; noEgress/skippedToday defaults fill.
+    for (const raw of await loadDocs<Record<string, unknown>>(ctx, "cards")) {
+      if ("heldAt" in raw) continue;
+      const parsed = cardSchema.safeParse(raw);
+      if (parsed.success) await putDoc(ctx, "cards", String(raw.id), parsed.data);
+    }
+  }
   s.schemaVersion = DATA_VERSION;
   await saveSettings(ctx, s);
   return s;
@@ -927,6 +963,7 @@ export const Actions = {
         totals: z.object({ goals: z.number(), cards: z.number(), ideas: z.number(), nodes: z.number() }),
       }),
       syncLogs: z.array(syncLogSchema),
+      egressLogs: z.array(egressSchema),
       sources: z.array(sourceSchema),
       update: updateStatusSchema,
     }),
@@ -958,9 +995,22 @@ export const Actions = {
       moduleItems.sort((a, b) => b.updatedAt - a.updatedAt);
       flashcards.sort((a, b) => a.dueAt - b.dueAt);
       sources.sort((a, b) => a.createdAt - b.createdAt);
+      // App open settles the card budget: auto-archive stale unread and
+      // release held cards into free unread space.
+      {
+        const changed = settleCardBudget(cards, now());
+        for (const c of changed) {
+          await putDoc(ctx, "cards", c.id, c);
+          const idx = cards.findIndex((x) => x.id === c.id);
+          if (idx >= 0) cards[idx] = c;
+        }
+      }
+      const egressLogs = (await loadDocs<EgressEntry>(ctx, "egressLogs" as Collection))
+        .map((x) => egressSchema.safeParse(x)).flatMap((r) => r.success ? [r.data] : [])
+        .sort((a, b) => b.at - a.at).slice(0, 50);
       const backups = (await loadBackupRows(ctx)).map(backupMeta);
       const sync = await syncStatus(ctx);
-      return { appVersion: APP_VERSION, dataVersion: DATA_VERSION, settings: { ...settings, updateStatus: normalizeUpdateStatus(settings.updateStatus) }, cards, ideas, goals, builds, nodes, events, learnings, notes, moduleItems, flashcards, backups, sync: sync.status, syncLogs: sync.logs, sources, update: normalizeUpdateStatus(settings.updateStatus) };
+      return { appVersion: APP_VERSION, dataVersion: DATA_VERSION, settings: { ...settings, updateStatus: normalizeUpdateStatus(settings.updateStatus) }, cards, ideas, goals, builds, nodes, events, learnings, notes, moduleItems, flashcards, backups, sync: sync.status, syncLogs: sync.logs, egressLogs, sources, update: normalizeUpdateStatus(settings.updateStatus) };
     },
   }),
 
@@ -970,7 +1020,7 @@ export const Actions = {
     response: okResponse,
     async handler(ctx, args) {
       const prev = await getSettings(ctx);
-      const next = { ...args.settings, seeded: prev.seeded, deletedSeedKeys: prev.deletedSeedKeys, deletedSyncKeys: prev.deletedSyncKeys, lastDailyDate: prev.lastDailyDate, schemaVersion: prev.schemaVersion, updateStatus: prev.updateStatus, dismissedUpdateVersion: prev.dismissedUpdateVersion, updatePrompt: prev.updatePrompt, syncConnections: prev.syncConnections, syncPaused: prev.syncPaused, autoUpdateCheck: prev.autoUpdateCheck };
+      const next = { ...args.settings, seeded: prev.seeded, deletedSeedKeys: prev.deletedSeedKeys, deletedSyncKeys: prev.deletedSyncKeys, lastDailyDate: prev.lastDailyDate, schemaVersion: prev.schemaVersion, updateStatus: prev.updateStatus, dismissedUpdateVersion: prev.dismissedUpdateVersion, updatePrompt: prev.updatePrompt, syncConnections: prev.syncConnections, syncPaused: prev.syncPaused, autoUpdateCheck: prev.autoUpdateCheck, noEgress: prev.noEgress, skippedToday: prev.skippedToday };
       await saveSettings(ctx, next);
       ctx.invalidateQueries();
       return { ok: true };
@@ -1682,6 +1732,9 @@ export const Actions = {
             why: "از Feed Muse به فارسی همگام شده است.",
             dedupeKey: `sync:muse-feed:${c.sourceId}`, seedKey: null,
             personalSourceId: null, personalSourceName: "", readAt: null, archivedAt: null,
+            // Unified card budget: overflow is held in queue, not lost and
+            // not unread debt; released when space frees (getState settle).
+            heldAt: unreadCount(cards.map((x) => cardSchema.parse(x))) >= UNREAD_CAP ? syncedAt : null,
           };
           await putDoc(ctx, "cards", card.id, card);
           cards.push(card);
@@ -1945,6 +1998,7 @@ export const Actions = {
         dedupeKey: `manual:${uid()}`, seedKey: null,
         personalSourceId: src.id, personalSourceName: src.name,
         readAt: null, archivedAt: null,
+        heldAt: unreadCount((await loadDocs<Card>(ctx, "cards")).map((x) => cardSchema.parse(x))) >= UNREAD_CAP ? now() : null,
       };
       await putDoc(ctx, "cards", card.id, card);
       ctx.invalidateQueries();
@@ -2039,22 +2093,23 @@ export const Actions = {
 
   setPrivacySwitches: defineAction({
     description: "Master privacy switches: pause all Muse sync (enforced server-side in applySync) and/or disable the automatic daily update check (manual check still works).",
-    request: z.object({ syncPaused: z.boolean().optional(), autoUpdateCheck: z.boolean().optional() }),
-    response: z.object({ ok: z.boolean(), syncPaused: z.boolean(), autoUpdateCheck: z.boolean() }),
+    request: z.object({ syncPaused: z.boolean().optional(), autoUpdateCheck: z.boolean().optional(), noEgress: z.boolean().optional() }),
+    response: z.object({ ok: z.boolean(), syncPaused: z.boolean(), autoUpdateCheck: z.boolean(), noEgress: z.boolean() }),
     async handler(ctx, args) {
       const s = await getSettings(ctx);
       if (args.syncPaused !== undefined) s.syncPaused = args.syncPaused;
       if (args.autoUpdateCheck !== undefined) s.autoUpdateCheck = args.autoUpdateCheck;
+      if (args.noEgress !== undefined) s.noEgress = args.noEgress;
       await saveSettings(ctx, s);
       ctx.invalidateQueries();
-      return { ok: true, syncPaused: s.syncPaused, autoUpdateCheck: s.autoUpdateCheck };
+      return { ok: true, syncPaused: s.syncPaused, autoUpdateCheck: s.autoUpdateCheck, noEgress: s.noEgress };
     },
   }),
 
   purgeTraces: defineAction({
     description: "Purges sync traces on explicit user request: deletion tombstones, sync logs and old automatic backups. Returns exact counts purged.",
     request: z.object({}),
-    response: z.object({ ok: z.boolean(), tombstones: z.number(), syncLogs: z.number(), backups: z.number() }),
+    response: z.object({ ok: z.boolean(), tombstones: z.number(), syncLogs: z.number(), backups: z.number(), egressLogs: z.number() }),
     async handler(ctx) {
       const s = await getSettings(ctx);
       const tombstones = s.deletedSyncKeys.length;
@@ -2064,8 +2119,76 @@ export const Actions = {
       for (const log of await loadDocs<{ id: string }>(ctx, "syncLogs")) { await deleteDoc(ctx, log.id); syncLogs++; }
       let backups = 0;
       for (const row of await loadBackupRows(ctx)) { await deleteDoc(ctx, row.id); backups++; }
+      let egressLogs = 0;
+      for (const log of await loadDocs<{ id: string }>(ctx, "egressLogs" as Collection)) { await deleteDoc(ctx, log.id); egressLogs++; }
       ctx.invalidateQueries();
-      return { ok: true, tombstones, syncLogs, backups };
+      return { ok: true, tombstones, syncLogs, backups, egressLogs };
+    },
+  }),
+
+  skipToday: defineAction({
+    description: "Persists an «امروز نه» decision for today's Tehran date (or undoes it), so the decision survives reload and returns tomorrow.",
+    request: z.object({ id: z.string().max(200), undo: z.boolean().optional() }),
+    response: z.object({ ok: z.boolean(), date: z.string(), ids: z.array(z.string()) }),
+    async handler(ctx, args) {
+      const s = await getSettings(ctx);
+      const today = tehranDayKey();
+      const ids = s.skippedToday.date === today ? [...s.skippedToday.ids] : [];
+      const next = args.undo ? ids.filter((x) => x !== args.id)
+        : ids.includes(args.id) ? ids : [...ids, args.id];
+      s.skippedToday = { date: today, ids: next };
+      await saveSettings(ctx, s);
+      ctx.invalidateQueries();
+      return { ok: true, date: today, ids: next };
+    },
+  }),
+
+  purgePreview: defineAction({
+    description: "Preview of purgeable traces: counts and approximate sizes of tombstones, sync logs, egress logs and old backups, shown before any purge confirm.",
+    request: z.object({}),
+    response: z.object({
+      tombstones: z.number(), tombstoneBytes: z.number(),
+      syncLogs: z.number(), syncLogBytes: z.number(),
+      egressLogs: z.number(), egressLogBytes: z.number(),
+      backups: z.number(), backupBytes: z.number(),
+    }),
+    async handler(ctx) {
+      const s = await getSettings(ctx);
+      const syncLogs = await loadDocs(ctx, "syncLogs");
+      const egressLogs = await loadDocs(ctx, "egressLogs" as Collection);
+      const backups = await loadBackupRows(ctx);
+      const bytes = (v: unknown) => JSON.stringify(v).length;
+      return {
+        tombstones: s.deletedSyncKeys.length, tombstoneBytes: bytes(s.deletedSyncKeys),
+        syncLogs: syncLogs.length, syncLogBytes: bytes(syncLogs),
+        egressLogs: egressLogs.length, egressLogBytes: bytes(egressLogs),
+        backups: backups.length, backupBytes: bytes(backups.map((b) => b.data)),
+      };
+    },
+  }),
+
+  saveFlashcardsBulk: defineAction({
+    description: "Creates flashcards in bulk from pasted «پرسش | پاسخ» lines into one deck; malformed lines are counted and reported, never silently dropped.",
+    request: z.object({ deck: z.string().trim().min(1).max(120), text: z.string().trim().min(1).max(20000) }),
+    response: z.object({ ok: z.boolean(), created: z.number(), rejected: z.number() }),
+    async handler(ctx, args) {
+      let created = 0; let rejected = 0;
+      for (const line of args.text.split("\n")) {
+        const trimmed = line.trim();
+        if (!trimmed) continue;
+        const [front, ...rest] = trimmed.split("|").map((x) => x.trim());
+        const back = rest.join(" | ").trim();
+        if (!front || !back) { rejected++; continue; }
+        const cardId = uid();
+        await putDoc(ctx, "flashcards", cardId, {
+          id: cardId, deck: args.deck, front, back,
+          stability: 0, difficulty: 0, reps: 0, lapses: 0,
+          dueAt: now(), lastReviewAt: null, createdAt: now(),
+        });
+        created++;
+      }
+      ctx.invalidateQueries();
+      return { ok: created > 0, created, rejected };
     },
   }),
 
@@ -2165,7 +2288,7 @@ export const Actions = {
 
   exportData: defineAction({
     description: "Exports all app data as versioned JSON, including Muse sync identity fields, sync log and the last update-check status (no secrets or tokens).",
-    request: z.object({ includePersonal: z.boolean().optional() }),
+    request: z.object({ includePersonal: z.boolean().optional(), mode: z.enum(["full", "safe", "share"]).optional() }),
     response: z.object({ payloadJson: z.string() }),
     async handler(ctx, args) {
       const settings = await getSettings(ctx);
@@ -2177,7 +2300,15 @@ export const Actions = {
         updateStatus: normalizeUpdateStatus(settings.updateStatus),
       };
       for (const c of COLLECTIONS) data[c] = await loadDocs(ctx, c);
-      if (args.includePersonal === false) {
+      if (args.mode === "share") {
+        // Minimal share export: saved cards only, nothing else.
+        const saved = (data.cards as Card[]).filter((c) => c.saved && !c.archivedAt);
+        return { payloadJson: JSON.stringify({
+          app: "muse-farsi-share", appVersion: APP_VERSION, dataVersion: DATA_VERSION,
+          exportedAt: new Date().toISOString(), cards: saved,
+        }, null, 2) };
+      }
+      if (args.includePersonal === false || args.mode === "safe") {
         // Safer export: no quick notes, no goals, no learnings.
         data.notes = []; data.goals = []; data.learnings = [];
         data.excludedPersonal = true;
@@ -2235,10 +2366,17 @@ export const Actions = {
         }
       }
       if (importedSettings.success && args.mode === "replace") {
-        // Update state is reset on import: only a real check against the
-        // repository (or the daily agent) may ever raise an update banner.
-        await saveSettings(ctx, { ...importedSettings.data, seeded: true, updateStatus: DEFAULT_UPDATE_STATUS, dismissedUpdateVersion: null, updatePrompt: DEFAULT_UPDATE_PROMPT });
+        // Update state is reset on import, and current privacy toggles are
+        // preserved: import never silently re-enables sync/egress/update.
+        const current = await getSettings(ctx);
+        await saveSettings(ctx, {
+          ...importedSettings.data, seeded: true,
+          updateStatus: DEFAULT_UPDATE_STATUS, dismissedUpdateVersion: null, updatePrompt: DEFAULT_UPDATE_PROMPT,
+          syncConnections: current.syncConnections, syncPaused: current.syncPaused,
+          autoUpdateCheck: current.autoUpdateCheck, noEgress: current.noEgress,
+        });
         reasons.push("update: وضعیت به‌روزرسانی فایل وارد نشد و صفر شد؛ بررسی واقعی تازه لازم است");
+        reasons.push("privacy: کلیدهای حریم خصوصی فعلی حفظ شدند و از فایل تغییر نکردند");
       }
       ctx.invalidateQueries();
       return { ok: true, error: null, imported, rejected, reasons: reasons.slice(0, 8) };
@@ -2266,7 +2404,15 @@ export const Actions = {
         if (actual !== expected) return { ok: false, error: "راستی‌آزمایی بازیابی ناموفق بود؛ داده‌ی پیش از بازیابی هم پشتیبان گرفته شده است.", restored };
       }
       const settings = settingsSchema.safeParse(row.data.settings ?? {});
-      if (settings.success) await saveSettings(ctx, { ...settings.data, seeded: true, updateStatus: DEFAULT_UPDATE_STATUS, dismissedUpdateVersion: null, updatePrompt: DEFAULT_UPDATE_PROMPT });
+      if (settings.success) {
+        const current = await getSettings(ctx);
+        await saveSettings(ctx, {
+          ...settings.data, seeded: true,
+          updateStatus: DEFAULT_UPDATE_STATUS, dismissedUpdateVersion: null, updatePrompt: DEFAULT_UPDATE_PROMPT,
+          syncConnections: current.syncConnections, syncPaused: current.syncPaused,
+          autoUpdateCheck: current.autoUpdateCheck, noEgress: current.noEgress,
+        });
+      }
       ctx.invalidateQueries();
       return { ok: true, error: null, restored };
     },

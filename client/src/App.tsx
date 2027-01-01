@@ -10,6 +10,8 @@ import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
 import type { Actions } from "../../server/src/actions";
 import { api, type ApiResponse } from "./api";
 import { Btn, Chip, Modal, Field, Empty, num, jalali, jalaliShort, jalaliToIso, currentJalaliYear, JALALI_MONTHS, setNumerals, jalCal } from "./ui";
+import { branchScore, branchEvidence } from "./growth";
+import { PrivacyDashboard } from "./privacy";
 
 const FIELDS = actionFields<typeof Actions>();
 
@@ -50,6 +52,8 @@ export function App() {
   const state = useQuery({ queryKey: ["state"], queryFn: () => api.getState({}) });
   const [section, setSection] = useState<string | null>(null);
   const [noteEditing, setNoteEditing] = useState<QuickNote | "new" | null>(null);
+  const [reviewDeck, setReviewDeck] = useState<string | null>(null);
+  const [moreOpen, setMoreOpen] = useState(false);
   const [moduleOpenId, setModuleOpenId] = useState<string | null>(null);
   const [globalSearch, setGlobalSearch] = useState(false);
   const [updatePromptOpen, setUpdatePromptOpen] = useState(false);
@@ -108,7 +112,7 @@ export function App() {
     fontSize: s.fontSize === "small" ? 15 : s.fontSize === "large" ? 18 : 16,
   } as CSSProperties;
   const visible = SECTIONS.filter((x) => s.visibleSections.includes(x.id) || x.id === "feed" || x.id === "modules");
-  const ctx: Ctx = { data, s, run, setNotice, go: goSection, busy: mut.isPending, openQuickNote: () => setNoteEditing("new"), editNote: (n) => setNoteEditing(n), moduleOpenId, setModuleOpenId, openModule: (id) => { setModuleOpenId(id); setSection("modules"); } };
+  const ctx: Ctx = { data, s, run, setNotice, go: goSection, busy: mut.isPending, openQuickNote: () => setNoteEditing("new"), editNote: (n) => setNoteEditing(n), moduleOpenId, setModuleOpenId, openModule: (id) => { setModuleOpenId(id); setSection("modules"); }, openReview: (deck) => setReviewDeck(deck ?? "") };
 
   return (
     <div dir="rtl" lang="fa" className={`min-h-screen ${s.animations ? "" : "no-anim"}`} style={{ ...vars, background: "var(--bg)", color: "var(--text)" }}>
@@ -181,9 +185,17 @@ export function App() {
             with the same size, stroke and label baseline. */}
         <div className="max-w-3xl mx-auto grid items-end" style={{ gridTemplateColumns: "1fr 1fr 1fr 76px 1fr 1fr 1fr" }}>
           {(() => {
-            const entries = visible.map((x) => ({ id: x.id as string, label: x.id === "feed" ? "پست‌ها" : x.id === "modules" ? "ابزارها" : x.label, icon: x.icon }));
-            const right = entries.slice(0, 3);
-            const left = entries.slice(3, 6);
+            const all = visible.map((x) => ({ id: x.id as string, label: x.id === "feed" ? "پست‌ها" : x.id === "modules" ? "ابزارها" : x.label, icon: x.icon }));
+            // Simple mode: پست‌ها، هدف‌ها | یادداشت مرکزی | گزارش، بیشتر
+            const entries = s.uiLevel === "simple"
+              ? [
+                  all.find((x) => x.id === "feed"), all.find((x) => x.id === "goals"),
+                  all.find((x) => x.id === "status"),
+                  { id: "__more", label: "بیشتر", icon: Plus },
+                ].filter((x): x is (typeof all)[number] => !!x)
+              : all;
+            const right = s.uiLevel === "simple" ? entries.slice(0, 2) : entries.slice(0, 3);
+            const left = s.uiLevel === "simple" ? entries.slice(2, 4) : entries.slice(3, 6);
             const pad = (list: typeof entries) => [...list, ...Array.from({ length: 3 - list.length }, () => null)];
             const renderEntry = (x: (typeof entries)[number] | null, i: number) => {
               if (!x) return <span key={`pad-${i}`} aria-hidden="true" />;
@@ -192,7 +204,7 @@ export function App() {
               const distinct = false;
               return (
                 <button key={x.id} type="button" aria-label={x.label} aria-current={active ? "page" : undefined}
-                  onClick={() => goSection(x.id)}
+                  onClick={() => x.id === "__more" ? setMoreOpen(true) : goSection(x.id)}
                   className="flex flex-col items-center justify-end gap-1 pt-2 pb-1.5 px-0.5"
                   style={{ color: active ? "var(--accent)" : "var(--dim)" }}>
                   <span className="flex items-center justify-center rounded-full shrink-0" style={{
@@ -222,13 +234,23 @@ export function App() {
         </div>
       </nav>
 
+      {reviewDeck !== null && <FlashcardReview ctx={ctx} deck={reviewDeck || undefined} onClose={() => setReviewDeck(null)} />}
+      {moreOpen && (
+        <Modal title="بیشتر" onClose={() => setMoreOpen(false)}>
+          <div className="space-y-2">
+            {[["ideas", "ایده‌ها"], ["tools", "شخصی‌سازی"], ["modules", "ابزارها"]].map(([id, label]) => (
+              <Btn key={id} className="w-full" onClick={() => { setMoreOpen(false); goSection(id ?? "feed"); }}>{label}</Btn>
+            ))}
+          </div>
+        </Modal>
+      )}
       {noteEditing && <QuickNoteModal ctx={ctx} note={noteEditing === "new" ? null : noteEditing} onClose={() => setNoteEditing(null)} />}
       {!s.onboarded && <Onboarding ctx={ctx} />}
     </div>
   );
 }
 
-type Ctx = {
+export type Ctx = {
   data: State; s: Settings;
   run: (fn: () => Promise<unknown>, okMsg?: string) => void;
   setNotice: (m: string) => void;
@@ -239,6 +261,7 @@ type Ctx = {
   moduleOpenId: string | null;
   setModuleOpenId: (id: string | null) => void;
   openModule: (id: string) => void;
+  openReview: (deck?: string) => void;
 };
 
 function GlobalSearch({ ctx, onClose }: { ctx: Ctx; onClose: () => void }) {
@@ -255,7 +278,7 @@ function GlobalSearch({ ctx, onClose }: { ctx: Ctx; onClose: () => void }) {
     { title: "پرامپت‌های شخصی‌سازی", items: ctx.data.builds.filter((b) => hit(`${b.name} ${b.purpose}`)).map((b) => ({ id: b.id, label: b.name, sub: b.purpose, action: () => go("tools") })) },
     { title: "ابزارهای آماده", items: MODULES.filter((m) => moduleMatches(m, query)).map((m) => ({ id: m.id, label: m.fa, sub: m.cat, action: () => { onClose(); ctx.openModule(m.id); } })) },
     { title: "سابقه‌ی ابزارها", items: ctx.data.moduleItems.filter((x) => hit(`${x.title} ${x.output}`)).map((x) => ({ id: x.id, label: x.title || "بدون عنوان", sub: MODULES.find((m) => m.id === x.moduleId)?.fa ?? "ابزار", action: () => { onClose(); ctx.openModule(x.moduleId); } })) },
-    { title: "فلش‌کارت‌ها", items: ctx.data.flashcards.filter((c) => hit(`${c.front} ${c.back} ${c.deck}`)).map((c) => ({ id: c.id, label: c.front, sub: c.deck, action: () => { onClose(); ctx.openModule("memento-flashcards"); } })) },
+    { title: "فلش‌کارت‌ها", items: ctx.data.flashcards.filter((c) => hit(`${c.front} ${c.back} ${c.deck}`)).map((c) => ({ id: c.id, label: c.front, sub: c.deck, action: () => { onClose(); ctx.openReview(c.deck); } })) },
     { title: "نقشه‌ی رشد", items: ctx.data.nodes.filter((n) => hit(`${n.label} ${n.desc} ${n.branch}`)).map((n) => ({ id: n.id, label: n.label, sub: n.branch, action: () => go("status") })) },
   ].filter((g) => query && g.items.length);
   const total = groups.reduce((n, g) => n + g.items.length, 0);
@@ -344,28 +367,6 @@ const BRANCH_COLORS: { node: string; label: string }[] = [
 ];
 function branchColor(i: number): { node: string; label: string } {
   return BRANCH_COLORS[i % BRANCH_COLORS.length] as { node: string; label: string };
-}
-// Evidence-based growth: leaves alone never make a branch «پربار».
-// Completed goal steps, flashcard reviews, self-assessment and recency
-// all count, and the reasons are shown to the user.
-type BranchEvidence = { leaves: number; completedSteps: number; reviews: number; selfAssessed: number; recent: boolean };
-function branchScore(ev: BranchEvidence): { score: number; stage: string; pct: number; reasons: string[] } {
-  const reasons: string[] = [];
-  let score = Math.min(ev.leaves, 8);
-  if (ev.leaves) reasons.push(`${num(ev.leaves)} برگ واقعی`);
-  score += Math.min(ev.completedSteps * 2, 10);
-  if (ev.completedSteps) reasons.push(`${num(ev.completedSteps)} قدم هدف انجام‌شده`);
-  score += Math.min(Math.floor(ev.reviews / 5), 6);
-  if (ev.reviews) reasons.push(`${num(ev.reviews)} مرور فلش‌کارت`);
-  score += Math.min(ev.selfAssessed * 2, 4);
-  if (ev.selfAssessed) reasons.push("خودارزیابی ثبت‌شده");
-  if (ev.recent) { score += 2; reasons.push("فعالیت تازه"); }
-  const stage = score >= 16 ? "پربار" : score >= 6 ? "در حال رشد" : "جوانه";
-  return { score, stage, pct: Math.min(100, Math.round((score / 16) * 100)), reasons };
-}
-function stageProgress(leafCount: number): { pct: number; next: string } {
-  const r = branchScore({ leaves: leafCount, completedSteps: 0, reviews: 0, selfAssessed: 0, recent: false });
-  return { pct: r.pct, next: r.stage === "پربار" ? "پربار شده است" : "مرحله از شواهد واقعی می‌آید: قدم انجام‌شده، مرور و فعالیت تازه" };
 }
 type Palette = { name: string; accent: string; accent2: string; bgColor: string; surfaceColor: string; textColor: string };
 // Preset palettes built from established design-system scales (Tailwind
@@ -522,8 +523,8 @@ const QUESTIONS = [
   { topic: "رشد شخصی", q: "دوست داری کارت‌ها بیشتر چه حسی داشته باشند؟", options: ["عملی و قدم‌به‌قدم", "الهام‌بخش", "کوتاه و سریع"] },
 ];
 
-function FlashcardReview({ ctx, onClose }: { ctx: Ctx; onClose: () => void }) {
-  const due = ctx.data.flashcards.filter((c) => c.dueAt <= Date.now());
+function FlashcardReview({ ctx, onClose, deck }: { ctx: Ctx; onClose: () => void; deck?: string }) {
+  const due = ctx.data.flashcards.filter((c) => c.dueAt <= Date.now() && (!deck || c.deck === deck));
   const [idx, setIdx] = useState(0);
   const [shown, setShown] = useState(false);
   const [doneCount, setDoneCount] = useState(0);
@@ -592,7 +593,10 @@ function StatusLine({ ctx }: { ctx: Ctx }) {
 
 function TodayCard({ ctx }: { ctx: Ctx }) {
   const [reviewOpen, setReviewOpen] = useState(false);
-  const [skipped, setSkipped] = useState<string[]>([]);
+  const [undo, setUndo] = useState<{ label: string; run: () => void } | null>(null);
+  // «امروز نه» is persisted server-side with today's Tehran date.
+  const tehranToday = new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Tehran" }).format(new Date());
+  const skipped = ctx.s.skippedToday.date === tehranToday ? ctx.s.skippedToday.ids : [];
   const due = ctx.data.flashcards.filter((c) => c.dueAt <= Date.now());
   const todayIso = new Date().toISOString().slice(0, 10);
   const activeGoals = ctx.data.goals.filter((g) => g.status === "active" && !g.title.startsWith("نمونه:"));
@@ -601,7 +605,7 @@ function TodayCard({ ctx }: { ctx: Ctx }) {
     ?? [...activeGoals].filter((g) => g.steps.some((x) => !x.done))
       .sort((a, b) => (a.targetIso ?? "9999").localeCompare(b.targetIso ?? "9999"))[0];
   const nextStep = goal?.steps.find((x) => !x.done);
-  const todaySession = activeGoals.flatMap((g) => (g.plan?.sessions ?? [])
+  const todaySession = activeGoals.flatMap((g) => (g.plan && !g.plan.paused ? g.plan.sessions : [])
     .filter((x) => !x.done && x.dateIso <= todayIso)
     .map((x) => ({ goal: g, session: x })))[0];
   const latestPrompt = ctx.data.builds.find((b) => ["prompt-ready", "sent", "pending", "draft"].includes(b.status)) ?? null;
@@ -610,15 +614,23 @@ function TodayCard({ ctx }: { ctx: Ctx }) {
   const actions: Action[] = [];
   if (todaySession) actions.push({
     id: `session-${todaySession.session.id}`,
-    label: `جلسه‌ی امروز «${todaySession.goal.title}»: ${todaySession.session.title} (${num(todaySession.goal.plan?.dailyMinutes ?? 0)} دقیقه)`,
+    label: `جلسه‌ی امروز «${todaySession.goal.title}»: ${todaySession.session.focus || todaySession.session.title} (${num(todaySession.goal.plan?.dailyMinutes ?? 0)} دقیقه)`,
     primary: "انجام شد",
-    onPrimary: () => ctx.run(() => api.saveGoal({ goal: { ...todaySession.goal, plan: todaySession.goal.plan ? { ...todaySession.goal.plan, sessions: todaySession.goal.plan.sessions.map((x) => x.id === todaySession.session.id ? { ...x, done: true } : x) } : null } }), "جلسه‌ی امروز انجام شد؛ آفرین!"),
+    onPrimary: () => {
+      const setDone = (done: boolean) => ctx.run(() => api.saveGoal({ goal: { ...todaySession.goal, plan: todaySession.goal.plan ? { ...todaySession.goal.plan, sessions: todaySession.goal.plan.sessions.map((x) => x.id === todaySession.session.id ? { ...x, done } : x) } : null } }));
+      setDone(true);
+      setUndo({ label: "جلسه انجام‌شده ثبت شد.", run: () => setDone(false) });
+    },
   });
   if (goal && nextStep) actions.push({
     id: `step-${nextStep.id}`,
     label: `قدم بعدی «${goal.title}»: ${nextStep.title}`,
     primary: "انجام شد",
-    onPrimary: () => ctx.run(() => api.saveGoal({ goal: { ...goal, steps: goal.steps.map((x) => x.id === nextStep.id ? { ...x, done: true } : x) } }), "قدم انجام شد؛ آفرین!"),
+    onPrimary: () => {
+      const setDone = (done: boolean) => ctx.run(() => api.saveGoal({ goal: { ...goal, steps: goal.steps.map((x) => x.id === nextStep.id ? { ...x, done } : x) } }));
+      setDone(true);
+      setUndo({ label: "قدم انجام‌شده ثبت شد.", run: () => setDone(false) });
+    },
   });
   if (due.length) actions.push({
     id: "flashcards",
@@ -643,7 +655,10 @@ function TodayCard({ ctx }: { ctx: Ctx }) {
           <p className="text-[15px] leading-7 font-medium rounded-2xl px-3 py-3" style={{ background: "var(--surface2)" }}>{main.label}</p>
           <div className="flex gap-2 mt-3">
             <Btn primary className="flex-1" onClick={main.onPrimary}><Check size={17} /> {main.primary}</Btn>
-            <Btn onClick={() => setSkipped([...skipped, main.id])}>امروز نه</Btn>
+            <Btn onClick={() => {
+              ctx.run(() => api.skipToday({ id: main.id }));
+              setUndo({ label: "برای امروز کنار گذاشته شد؛ فردا برمی‌گردد.", run: () => ctx.run(() => api.skipToday({ id: main.id, undo: true })) });
+            }}>امروز نه</Btn>
           </div>
           {rest.length > 0 && (
             <details className="mt-3">
@@ -667,6 +682,15 @@ function TodayCard({ ctx }: { ctx: Ctx }) {
           </div>
         </div>
       )}
+      {undo && (
+        <div role="status" className="flex items-center justify-between gap-2 mt-3 rounded-2xl px-3 py-2 text-sm" style={{ background: "var(--surface2)" }}>
+          <span>{undo.label}</span>
+          <span className="flex gap-1">
+            <Btn onClick={() => { undo.run(); setUndo(null); }}>برگردان</Btn>
+            <Btn label="بستن نوار برگشت" onClick={() => setUndo(null)}><X size={16} /></Btn>
+          </span>
+        </div>
+      )}
       {activeGoals.length > 1 && (
         <div className="mt-3">
           <label className="text-xs font-bold" htmlFor="weekly-goal">هدف این هفته</label>
@@ -682,9 +706,11 @@ function TodayCard({ ctx }: { ctx: Ctx }) {
   );
 }
 
-function SyncBadge({ source }: { source: string | null }) {
+function SyncBadge({ source, simple }: { source: string | null; simple?: boolean }) {
   if (!source) return null;
-  const label = source === "muse-goals" ? "از Muse · هدف‌ها" : source === "muse-feed" ? "از Muse · Feed" : "از Muse · ایده‌ها";
+  const label = source === "muse-goals" ? "از Muse · هدف‌ها"
+    : source === "muse-feed" ? (simple ? "از Muse · پست‌ها" : "از Muse · Feed")
+    : "از Muse · ایده‌ها";
   return (
     <span className="text-xs font-bold rounded-full px-2.5 py-1 inline-flex items-center gap-1"
       style={{ background: "var(--accent)", color: "var(--on-accent)" }}>
@@ -1086,12 +1112,14 @@ function Feed({ ctx }: { ctx: Ctx }) {
   const quarantined = ctx.data.cards.filter((c) => !c.hidden && !c.sourceUrl && claimLike(c));
   const cards = ctx.data.cards.filter((c) =>
     (c.sourceUrl || !claimLike(c) || showHidden)
-    && !c.archivedAt
+    && !c.archivedAt && !c.heldAt
     && (showHidden ? c.hidden : !c.hidden)
     && (!savedOnly || c.saved)
     && (kind === "همه" || c.kind === kind)
     && (topicFilter === "همه" || c.topic === topicFilter)
     && (!search || `${c.title} ${c.body} ${c.topic}`.includes(search)));
+  cards.sort((a, b) => Number(!!a.readAt) - Number(!!b.readAt) || b.createdAt - a.createdAt);
+  const heldCount = ctx.data.cards.filter((c) => c.heldAt && !c.archivedAt).length;
   const question = QUESTIONS[ctx.data.learnings.length % QUESTIONS.length];
 
   const generate = async () => {
@@ -1109,6 +1137,11 @@ function Feed({ ctx }: { ctx: Ctx }) {
     <div>
       <StatusLine ctx={ctx} />
       <TodayCard ctx={ctx} />
+      {heldCount > 0 && (
+        <p role="status" className="text-sm rounded-2xl px-3 py-2 mb-4" style={{ background: "var(--surface2)", color: "var(--dim)" }}>
+          {num(heldCount)} کارت در صف بودجه نگه داشته شده؛ گم نشده و با خواندن یا ردکردن کارت‌های فعلی خودکار آزاد می‌شود.
+        </p>
+      )}
       {(() => { const open = ctx.data.notes.filter((n) => !n.convertedIdeaId && !n.convertedGoalId).length; return open > 0 ? (
         <button type="button" onClick={() => ctx.go("ideas")} className="w-full text-right text-sm rounded-2xl px-3 py-2 mb-4" style={{ background: "var(--surface2)", color: "var(--dim)" }}>
           {num(open)} یادداشت سریع هنوز به ایده یا هدف تبدیل نشده — ببینشان
@@ -1154,13 +1187,19 @@ function Feed({ ctx }: { ctx: Ctx }) {
       {cards.length === 0 && <Empty text={showHidden ? "کارت پنهان‌شده‌ای نیست." : "هنوز کارتی اینجا نیست."} hint="با دکمه‌ی «محتوای تازه بساز» اولین کارت‌ها را بیاور." />}
       <div className="space-y-3">
         {cards.map((c, cardIdx) => (<Fragment key={c.id}>
+          {c.readAt ? (
+            <details className="rounded-3xl px-4 py-2" style={{ background: "var(--surface)", border: "1px solid var(--border)" }}>
+              <summary className="cursor-pointer py-2 text-sm" style={{ color: "var(--dim)" }}>خوانده‌شده: {c.title}</summary>
+              <p className="text-[15px] leading-7 pb-3">{c.body}</p>
+            </details>
+          ) : (
           <article key={c.id} className="rounded-3xl" style={{ background: "var(--surface)", border: "1px solid var(--border)", padding: ctx.s.density === "compact" ? 14 : 20 }}>
             <div className="flex items-center gap-2 flex-wrap mb-2">
               <span className="text-xs font-bold rounded-full px-2.5 py-1" style={{
                 background: c.kind === "خبر" ? "#fef3c7" : c.kind === "نکته" ? "var(--surface2)" : "var(--accent2)",
                 color: c.kind === "خبر" ? "#92400e" : c.kind === "پیشنهاد" ? "var(--on-accent2)" : "var(--text)",
               }}>{c.kind}</span>
-              <SyncBadge source={c.syncSource} />
+              <SyncBadge source={c.syncSource} simple={simple} />
               {c.personalSourceName && (
                 <span className="text-xs font-bold rounded-full px-2.5 py-1" style={{ background: "var(--accent2)", color: "var(--on-accent2)" }}>
                   منبع شخصی: {c.personalSourceName}
@@ -1179,9 +1218,6 @@ function Feed({ ctx }: { ctx: Ctx }) {
               </p>
             )}
             <div className="flex items-center gap-1.5 mt-4 flex-wrap">
-              <Btn label={c.liked ? "برداشتن پسند" : "پسندیدن"} onClick={() => ctx.run(() => api.cardReact({ id: c.id, field: "liked", value: !c.liked }))}>
-                <Heart size={17} fill={c.liked ? "#dc2626" : "none"} color={c.liked ? "#dc2626" : undefined} /> پسند
-              </Btn>
               <Btn label={c.saved ? "برداشتن ذخیره" : "ذخیره"} onClick={() => ctx.run(() => api.cardReact({ id: c.id, field: "saved", value: !c.saved }), c.saved ? undefined : "ذخیره شد.")}>
                 <Bookmark size={17} fill={c.saved ? "var(--accent)" : "none"} /> ذخیره
               </Btn>
@@ -1192,6 +1228,9 @@ function Feed({ ctx }: { ctx: Ctx }) {
               <details className="inline-block">
                 <summary className="text-sm cursor-pointer px-2 py-2" style={{ color: "var(--dim)" }}>جزئیات</summary>
                 <span className="flex gap-1.5 mt-1 flex-wrap">
+                  <Btn label={c.liked ? "برداشتن پسند" : "پسندیدن"} onClick={() => ctx.run(() => api.cardReact({ id: c.id, field: "liked", value: !c.liked }))}>
+                    <Heart size={17} fill={c.liked ? "#dc2626" : "none"} color={c.liked ? "#dc2626" : undefined} /> پسند
+                  </Btn>
                   {!simple && <Btn onClick={() => setWhyCard(c)}>چرا این را می‌بینم؟</Btn>}
                   <Btn label={c.hidden ? "آشکار کردن" : "پنهان کردن"} onClick={() => ctx.run(() => api.cardReact({ id: c.id, field: "hidden", value: !c.hidden }))}>
                     {c.hidden ? "آشکار کن" : "پنهان کن"}
@@ -1201,6 +1240,7 @@ function Feed({ ctx }: { ctx: Ctx }) {
               </details>
             </div>
           </article>
+          )}
           {cardIdx === 0 && (!simple && !questionDismissed && question && (
         <section className="rounded-3xl p-4 my-3" style={{ background: "var(--surface2)", border: "1px solid var(--border)" }}>
           <div className="flex items-start justify-between gap-2">
@@ -1539,6 +1579,59 @@ function JalaliPicker(props: { value: string | null; onChange: (jalali: string |
   );
 }
 
+function FlashcardManager({ ctx }: { ctx: Ctx }) {
+  const [deck, setDeck] = useState("");
+  const [front, setFront] = useState("");
+  const [back, setBack] = useState("");
+  const [bulk, setBulk] = useState("");
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const due = ctx.data.flashcards.filter((c) => c.dueAt <= Date.now()).length;
+  return (
+    <section aria-label="مدیریت فلش‌کارت داخل برنامه" className="rounded-3xl p-4 mb-4" style={{ background: "var(--surface)", border: "1px solid var(--border)" }}>
+      <h3 className="font-bold mb-1">فلش‌کارت‌های داخل برنامه</h3>
+      <p className="text-sm leading-7 mb-3" style={{ color: "var(--dim)" }}>
+        {num(ctx.data.flashcards.length)} کارت داری و {num(due)} کارت موعد مرورش رسیده است. ساخت، ویرایش و مرور همین‌جا انجام می‌شود.
+      </p>
+      {due > 0 && <Btn primary className="mb-3" onClick={() => ctx.openReview()}><Layers size={16} /> مرور {num(due)} کارت سررسیده</Btn>}
+      <div className="grid sm:grid-cols-3 gap-2">
+        <Field label="دسته"><input {...FIELDS.saveFlashcard.deck} aria-label="دسته‌ی فلش‌کارت" value={deck} onChange={(e) => setDeck(e.target.value)} placeholder="مثلاً زیست‌شناسی" /></Field>
+        <Field label="پرسش"><input {...FIELDS.saveFlashcard.front} aria-label="پرسش فلش‌کارت" value={front} onChange={(e) => setFront(e.target.value)} /></Field>
+        <Field label="پاسخ"><input {...FIELDS.saveFlashcard.back} aria-label="پاسخ فلش‌کارت" value={back} onChange={(e) => setBack(e.target.value)} /></Field>
+      </div>
+      <Btn primary disabled={!deck.trim() || !front.trim() || !back.trim()} onClick={() => {
+        ctx.run(() => api.saveFlashcard({ id: editingId ?? undefined, deck: deck.trim(), front: front.trim(), back: back.trim() }),
+          editingId ? "فلش‌کارت ویرایش شد." : "فلش‌کارت ساخته شد و موعد مرورش امروز است.");
+        setFront(""); setBack(""); setEditingId(null);
+      }}>{editingId ? "ذخیره‌ی ویرایش" : "ساخت فلش‌کارت"}</Btn>
+      <details className="mt-3">
+        <summary className="font-bold cursor-pointer py-1 text-sm">چسباندن دسته‌ای «پرسش | پاسخ»</summary>
+        <Field label="هر خط یک کارت">
+          <textarea {...FIELDS.saveFlashcardsBulk.text} aria-label="چسباندن دسته‌ای فلش‌کارت" rows={4} value={bulk} onChange={(e) => setBulk(e.target.value)}
+            placeholder={"پایتخت ایران؟ | تهران\nدو به‌علاوه‌ی دو؟ | چهار"} />
+        </Field>
+        <Btn disabled={!deck.trim() || !bulk.trim()} onClick={async () => {
+          const r = await api.saveFlashcardsBulk({ deck: deck.trim(), text: bulk });
+          ctx.setNotice(`${num(r.created)} کارت ساخته شد${r.rejected ? ` و ${num(r.rejected)} خط نامعتبر رد شد` : ""}.`);
+          setBulk(""); ctx.run(async () => ({}));
+        }}>ساخت دسته‌ای</Btn>
+      </details>
+      {ctx.data.flashcards.length > 0 && (
+        <ul className="mt-3 space-y-1.5">
+          {ctx.data.flashcards.slice(0, 10).map((c) => (
+            <li key={c.id} className="flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-sm" style={{ background: "var(--surface2)" }}>
+              <span className="truncate">{c.front} <span style={{ color: "var(--dim)" }}>· {c.deck}</span></span>
+              <span className="flex gap-1 shrink-0">
+                <Btn label={`ویرایش ${c.front}`} onClick={() => { setEditingId(c.id); setDeck(c.deck); setFront(c.front); setBack(c.back); }}>ویرایش</Btn>
+                <ConfirmBtn label={`حذف ${c.front}`} confirmLabel="حذف شود" onConfirm={() => ctx.run(() => api.deleteFlashcard({ id: c.id }), "فلش‌کارت حذف شد.")}>حذف</ConfirmBtn>
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
 function LearningPlanForm({ goal, onSave }: { ctx: Ctx; goal: Goal; onSave: (plan: NonNullable<Goal["plan"]>) => void }) {
   const [open, setOpen] = useState(false);
   const [days, setDays] = useState(30);
@@ -1552,12 +1645,14 @@ function LearningPlanForm({ goal, onSave }: { ctx: Ctx; goal: Goal; onSave: (pla
     for (let i = 0; sessions.length < days && i < days * 3; i++) {
       const d = new Date(start.getTime() + i * 864e5);
       if (!practiceDays.includes(d.getDay())) continue;
+      const step = goal.steps[sessions.length % Math.max(1, goal.steps.length)];
       sessions.push({
         id: uid(), dateIso: d.toISOString().slice(0, 10),
         title: `تمرین ${minutes} دقیقه‌ای ${goal.title}`, done: false,
+        focus: step ? step.title : "",
       });
     }
-    onSave({ durationDays: days, dailyMinutes: minutes, practiceDays, sessions });
+    onSave({ durationDays: days, dailyMinutes: minutes, practiceDays, paused: false, sessions });
   };
   return (
     <div className="mt-3 rounded-2xl p-3" style={{ background: "var(--surface2)" }}>
@@ -1638,7 +1733,17 @@ function Goals({ ctx }: { ctx: Ctx }) {
               <p className="text-xs mt-1.5" style={{ color: "var(--dim)" }}>{num(done)} از {num(g.steps.length)} قدم</p>
               {g.plan ? (
                 <div className="mt-3 rounded-2xl p-3" style={{ background: "var(--surface2)" }}>
-                  <p className="text-sm font-bold">برنامه‌ی {num(g.plan.durationDays)}روزه · روزی {num(g.plan.dailyMinutes)} دقیقه · {num(g.plan.sessions.filter((x) => x.done).length)} از {num(g.plan.sessions.length)} جلسه</p>
+                  <p className="text-sm font-bold">
+                    {num(g.plan.sessions.length)} جلسه در حدود {num(Math.max(1, Math.ceil(g.plan.sessions.length / Math.max(1, g.plan.practiceDays.length))))} هفته
+                    · روزی {num(g.plan.dailyMinutes)} دقیقه · {num(g.plan.sessions.filter((x) => x.done).length)} جلسه انجام شده
+                    {g.plan.paused ? " · برنامه متوقف است" : ""}
+                  </p>
+                  <div className="flex gap-2 flex-wrap mt-2">
+                    <Btn onClick={() => save({ ...g, plan: g.plan ? { ...g.plan, paused: !g.plan.paused } : null }, g.plan?.paused ? "برنامه ادامه پیدا کرد." : "برنامه متوقف شد؛ جلسه‌ای در خانه نمی‌آید.")}>
+                      {g.plan.paused ? "ادامه‌ی برنامه" : "توقف برنامه"}
+                    </Btn>
+                    <Btn onClick={() => save({ ...g, plan: null }, "برنامه حذف شد؛ هر وقت خواستی دوباره بساز.")}>حذف برنامه</Btn>
+                  </div>
                   {(() => {
                     const todayIso = new Date().toISOString().slice(0, 10);
                     const next = g.plan.sessions.find((x) => !x.done);
@@ -1646,7 +1751,15 @@ function Goals({ ctx }: { ctx: Ctx }) {
                     const overdue = next.dateIso < todayIso;
                     return (
                       <div className="flex items-center gap-2 flex-wrap mt-2">
-                        <span className="text-sm">{overdue ? "جلسه‌ی عقب‌افتاده" : next.dateIso === todayIso ? "جلسه‌ی امروز" : "جلسه‌ی بعدی"}: {next.title}</span>
+                        <span className="text-sm">{overdue ? "جلسه‌ی عقب‌افتاده" : next.dateIso === todayIso ? "جلسه‌ی امروز" : "جلسه‌ی بعدی"}: {next.focus || next.title}</span>
+                        <input aria-label="تمرکز جلسه" className="flex-1 min-w-40" placeholder="تمرکز این جلسه…"
+                          defaultValue={next.focus}
+                          onBlur={(e) => { if (e.target.value !== next.focus) save({ ...g, plan: g.plan ? { ...g.plan, sessions: g.plan.sessions.map((x) => x.id === next.id ? { ...x, focus: e.target.value } : x) } : null }, "تمرکز جلسه ذخیره شد."); }} />
+                        <Btn onClick={() => {
+                          const deckCards = ctx.data.flashcards.filter((c) => c.deck === g.category || c.deck === g.title);
+                          if (deckCards.some((c) => c.dueAt <= Date.now())) ctx.openReview(deckCards[0]?.deck);
+                          else save({ ...g, notes: [...g.notes, { id: uid(), text: `یادداشت جلسه‌ی ${next.focus || next.title}`, createdAt: Date.now() }] }, "یادداشت جلسه در هدف ثبت شد.");
+                        }}>مرور یا یادداشت جلسه</Btn>
                         <Btn onClick={() => save({ ...g, plan: g.plan ? { ...g.plan, sessions: g.plan.sessions.map((x) => x.id === next.id ? { ...x, done: true } : x) } : null }, "جلسه انجام شد؛ آفرین!")}><Check size={16} /> انجام شد</Btn>
                         {overdue && <Btn onClick={() => save({ ...g, plan: g.plan ? { ...g.plan, sessions: g.plan.sessions.map((x) => x.id === next.id ? { ...x, dateIso: todayIso } : x) } : null }, "بدون سرزنش به امروز منتقل شد.")}>بیاورش به امروز</Btn>}
                       </div>
@@ -2122,15 +2235,15 @@ function Tools({ ctx }: { ctx: Ctx }) {
   );
 }
 
-function branchStage(leafCount: number, leaves?: TreeNode[]): string {
-  // Evidence-based: leaf count alone (max 8 points) can never reach «پربار»;
-  // real usage and recent activity on the leaves themselves must add up.
-  const usage = (leaves ?? []).reduce((sum, l) => sum + Math.min(l.usageCount, 3), 0);
-  const recent = (leaves ?? []).some((l) => Date.now() - l.lastActivityAt < 14 * 864e5);
-  return branchScore({
-    leaves: leafCount, completedSteps: Math.floor(usage / 2),
-    reviews: 0, selfAssessed: 0, recent,
-  }).stage;
+function evidenceTotals(ctx: Ctx) {
+  return {
+    completedGoalSteps: ctx.data.goals.reduce((sum, g) => sum + g.steps.filter((x) => x.done).length, 0),
+    flashcardReviews: ctx.data.flashcards.reduce((sum, c) => sum + c.reps, 0),
+    selfAssessments: ctx.data.learnings.length,
+  };
+}
+function branchStage(ctx: Ctx, branch: string, leaves: TreeNode[]): string {
+  return branchScore(branchEvidence(branch, leaves, evidenceTotals(ctx), Date.now())).stage;
 }
 
 const BRANCH_ICONS: Record<string, typeof Leaf> = {
@@ -2475,10 +2588,10 @@ function ConstellationVisual(props: {
               const Icon = BRANCH_ICONS[bp.node.branch] ?? Sprout;
               const ringR = r + 13;
               const circ = 2 * Math.PI * ringR;
-              const pct = stageProgress(count).pct;
+              const pct = branchScore(branchEvidence(bp.node.branch, props.allLeaves, evidenceTotals(props.ctx), Date.now())).pct;
               const dim = focusedId && focusedId !== bp.node.id;
               const isFocused = focusedId === bp.node.id;
-              const stageText = `${branchStage(count, props.allLeaves.filter((l) => l.branch === bp.node.branch))} · ${num(count)} برگ`;
+              const stageText = `${branchStage(props.ctx, bp.node.branch, props.allLeaves)} · ${num(count)} برگ`;
               const nameSize = level === 0 ? 30 : 25;
               const labelW = Math.min(340, Math.max(bp.node.label.length * nameSize * 0.62, stageText.length * 10.5) + 40);
               return (
@@ -2534,7 +2647,7 @@ function ConstellationVisual(props: {
             style={{ insetInlineStart: 10, insetInlineEnd: 10, bottom: 36, background: "rgba(2,6,23,0.9)", border: `1px solid ${focused.labelColor}`, color: "#f8fafc" }}>
             <span className="font-extrabold text-sm">{focused.node.label}</span>
             <span className="text-xs" style={{ opacity: 0.85 }}>
-              {branchStage(props.allLeaves.filter((l) => l.branch === focused.node.branch).length, props.allLeaves.filter((l) => l.branch === focused.node.branch))} · {num(props.allLeaves.filter((l) => l.branch === focused.node.branch).length)} برگ
+              {branchStage(props.ctx, focused.node.branch, props.allLeaves)} · {num(props.allLeaves.filter((l) => l.branch === focused.node.branch).length)} برگ
             </span>
             <span className="flex-1" />
             <button type="button" className="rounded-full px-3 py-1.5 text-xs font-bold" style={{ background: focused.color, color: onColor(focused.color) }}
@@ -2614,7 +2727,7 @@ function Status({ ctx }: { ctx: Ctx }) {
         <p className="text-sm mt-1 leading-7" style={{ color: "var(--dim)" }}>نقشه در صفحه‌ی جدا و تمام‌صفحه باز می‌شود تا زوم و جابه‌جایی‌اش با اسکرول این صفحه قاطی نشود؛ تنه در مرکز است، هر شاخه خوشه‌ی رنگی خودش را دارد و برگ‌ها روی همان شاخه‌اند. نقشه فقط فعالیت واقعی و ثبت دستی تو را نشان می‌دهد.</p>
         <div aria-label="اقدام امروز کنار نقشه‌ی رشد" className="flex gap-2 flex-wrap mt-2">
           {nextGoal && nextStep && <Btn onClick={() => ctx.go("goals")}><Target size={16} /> اقدام امروز: {nextStep.title}</Btn>}
-          {dueCards > 0 && <Btn onClick={() => ctx.openModule("memento-flashcards")}><Layers size={16} /> {num(dueCards)} کارت سررسیده؛ پرامپت مرور</Btn>}
+          {dueCards > 0 && <Btn onClick={() => ctx.openReview()}><Layers size={16} /> {num(dueCards)} کارت سررسیده؛ مرور کن</Btn>}
           {!nextGoal && !dueCards && <Btn onClick={ctx.openQuickNote}><Plus size={16} /> اقدام امروز: یک یادداشت سریع</Btn>}
         </div>
       </section>
@@ -2633,7 +2746,7 @@ function Status({ ctx }: { ctx: Ctx }) {
                 {roots.map((b, i) => (
                   <span key={b.id} className="rounded-full px-3 py-1 text-xs font-bold inline-flex items-center gap-1.5" style={{ background: "rgba(2,6,23,0.72)", border: `1px solid ${branchColor(i).label}` }}>
                     <span className="w-2.5 h-2.5 rounded-full inline-block" style={{ background: branchColor(i).node }} />
-                    {b.label} · {branchStage(leavesOfBranch(b.branch).length, leavesOfBranch(b.branch))} · {num(leavesOfBranch(b.branch).length)} برگ
+                    {b.label} · {branchStage(ctx, b.branch, nodes.filter((n) => n.kind === "leaf"))} · {num(leavesOfBranch(b.branch).length)} برگ
                   </span>
                 ))}
               </span>
@@ -2692,16 +2805,8 @@ function Status({ ctx }: { ctx: Ctx }) {
           {roots.map((b, i) => {
             const mine = leavesOfBranch(b.branch);
             const last = mine.length ? Math.max(...mine.map((l) => l.lastActivityAt)) : null;
-            const evidence = branchScore({
-              leaves: mine.length,
-              completedSteps: b.branch === "هدف‌ها و دستاوردها"
-                ? ctx.data.goals.reduce((sum, g) => sum + g.steps.filter((x) => x.done).length, 0) : 0,
-              reviews: b.branch === "یادگیری‌ها"
-                ? ctx.data.flashcards.reduce((sum, c) => sum + c.reps, 0) : 0,
-              selfAssessed: ctx.data.learnings.length,
-              recent: mine.some((l) => Date.now() - l.lastActivityAt < 14 * 864e5),
-            });
-            const prog = { pct: evidence.pct, next: evidence.reasons.length ? `شواهد: ${evidence.reasons.join("، ")}` : "هنوز شاهدی نیست؛ با فعالیت واقعی رشد می‌کند" };
+            const evidence = branchScore(branchEvidence(b.branch, nodes.filter((n) => n.kind === "leaf"), evidenceTotals(ctx), Date.now()));
+            const prog = { pct: evidence.pct, next: evidence.reasons.length ? `شواهد: ${evidence.reasons.map((r) => num(r)).join("، ")}` : "هنوز شاهدی نیست؛ با فعالیت واقعی رشد می‌کند" };
             const color = branchColor(i).node;
             return (
               <div key={b.id}>
@@ -2952,74 +3057,6 @@ async function decryptExport(payload: string, password: string): Promise<string>
     { name: "AES-GCM", iv: unb64(parsed.iv) as BufferSource }, key, unb64(parsed.data) as BufferSource,
   );
   return new TextDecoder().decode(plain);
-}
-
-function PrivacyDashboard({ ctx }: { ctx: Ctx }) {
-  const [purgeStep, setPurgeStep] = useState(0);
-  const archived = ctx.data.cards.filter((c) => c.archivedAt);
-  const rows: { label: string; state: string }[] = [
-    { label: "Feed", state: ctx.s.syncPaused ? "متوقف (توقف کامل)" : ctx.s.syncConnections.feed ? "متصل" : "قطع‌شده" },
-    { label: "هدف‌ها (Goals)", state: ctx.s.syncPaused ? "متوقف (توقف کامل)" : ctx.s.syncConnections.goals ? "متصل" : "قطع‌شده" },
-    { label: "ایده‌ها (Ideas)", state: ctx.s.syncPaused ? "متوقف (توقف کامل)" : ctx.s.syncConnections.ideas ? "متصل" : "قطع‌شده" },
-    { label: "بررسی خودکار به‌روزرسانی", state: ctx.s.autoUpdateCheck ? "روشن" : "خاموش (دستی همچنان کار می‌کند)" },
-    { label: "جست‌وجوی کارت روزانه", state: "فقط موضوع کلی، علاقه‌ها و موضوع منابع شخصی بیرون می‌رود؛ نام، هدف و یادداشت نه" },
-  ];
-  return (
-    <details open className="rounded-3xl p-5" style={{ background: "var(--surface)", border: "1px solid var(--border)" }}>
-      <summary className="font-bold cursor-pointer py-1">چه چیزی از برنامه بیرون می‌رود</summary>
-      <div className="mt-3 space-y-2">
-        {rows.map((r) => (
-          <div key={r.label} className="flex items-center justify-between gap-2 text-sm rounded-xl px-3 py-2" style={{ background: "var(--surface2)" }}>
-            <span className="font-bold">{r.label}</span><span style={{ color: "var(--dim)" }}>{r.state}</span>
-          </div>
-        ))}
-        <p className="text-sm" style={{ color: "var(--dim)" }}>
-          آخرین همگام‌سازی: {ctx.data.sync.lastRunAt ? jalali(ctx.data.sync.lastRunAt) : "هنوز انجام نشده"}
-          {ctx.data.sync.lastError ? ` · خطای آخر: ${ctx.data.sync.lastError}` : ""}
-        </p>
-        <div className="flex gap-2 flex-wrap">
-          <Btn danger={!ctx.s.syncPaused} primary={ctx.s.syncPaused}
-            onClick={() => ctx.run(() => api.setPrivacySwitches({ syncPaused: !ctx.s.syncPaused }),
-              ctx.s.syncPaused ? "همگام‌سازی دوباره فعال شد." : "همگام‌سازی کاملاً متوقف شد؛ هیچ بخشی خوانده یا نوشته نمی‌شود.")}>
-            {ctx.s.syncPaused ? "از سرگیری همگام‌سازی" : "توقف کامل همگام‌سازی"}
-          </Btn>
-          <Btn onClick={() => ctx.run(() => api.setPrivacySwitches({ autoUpdateCheck: !ctx.s.autoUpdateCheck }),
-            ctx.s.autoUpdateCheck ? "بررسی خودکار به‌روزرسانی خاموش شد؛ بررسی دستی در بخش به‌روزرسانی کار می‌کند." : "بررسی خودکار به‌روزرسانی روشن شد.")}>
-            {ctx.s.autoUpdateCheck ? "خاموش‌کردن بررسی خودکار به‌روزرسانی" : "روشن‌کردن بررسی خودکار به‌روزرسانی"}
-          </Btn>
-        </div>
-        <div className="pt-2" style={{ borderTop: "1px solid var(--border)" }}>
-          <p className="text-sm leading-7" style={{ color: "var(--dim)" }}>
-            پاک‌سازی ردّها: {num(ctx.s.deletedSyncKeys.length)} سنگ‌قبر حذف، سابقه‌ی همگام‌سازی و پشتیبان‌های خودکار قدیمی پاک می‌شوند.
-            توجه: بدون سنگ‌قبر، مورد حذف‌شده ممکن است در همگام‌سازی بعدی برگردد.
-          </p>
-          {purgeStep === 0
-            ? <Btn danger onClick={() => setPurgeStep(1)}>پاک‌سازی ردّها</Btn>
-            : (
-              <span className="flex gap-2 flex-wrap">
-                <Btn danger onClick={async () => {
-                  const r = await api.purgeTraces({});
-                  ctx.setNotice(`ردّها پاک شدند: ${num(r.tombstones)} سنگ‌قبر، ${num(r.syncLogs)} سابقه‌ی همگام‌سازی، ${num(r.backups)} پشتیبان.`);
-                  setPurgeStep(0); ctx.run(async () => ({}));
-                }}>بله، ردّها پاک شوند</Btn>
-                <Btn onClick={() => setPurgeStep(0)}>لغو</Btn>
-              </span>
-            )}
-        </div>
-        {archived.length > 0 && (
-          <div className="pt-2" style={{ borderTop: "1px solid var(--border)" }}>
-            <p className="text-sm font-bold mb-1">کارت‌های بایگانی‌شده ({num(archived.length)})</p>
-            {archived.slice(0, 5).map((c) => (
-              <div key={c.id} className="flex items-center justify-between gap-2 text-sm py-1">
-                <span className="truncate">{c.title}</span>
-                <Btn onClick={() => ctx.run(() => api.archiveCard({ id: c.id, archived: false }), "کارت به خوراک برگشت.")}>برگردان</Btn>
-              </div>
-            ))}
-          </div>
-        )}
-      </div>
-    </details>
-  );
 }
 
 function SettingsView({ ctx }: { ctx: Ctx }) {
@@ -3283,7 +3320,12 @@ function SettingsView({ ctx }: { ctx: Ctx }) {
         )}
         {exportWarn && (
           <Modal title="پیش از دانلود خروجی داده" onClose={() => setExportWarn(false)}>
-            <p className="text-sm leading-7 mb-4">این فایل همه‌ی داده‌ی شخصی تو را دارد: یادداشت‌ها، هدف‌ها، پرامپت‌ها، سابقه‌ی ابزارها، نقشه‌ی رشد، منابع شخصی و سابقه‌ی همگام‌سازی. رمز یا توکنی در آن نیست، اما خود فایل حساس است؛ جایی امن نگهش دار و برای کسی نفرست مگر با تصمیم خودت.</p>
+            <p className="text-sm leading-7 mb-3">این فایل همه‌ی داده‌ی شخصی تو را دارد. رمز یا توکنی در آن نیست، اما خود فایل حساس است؛ جایی امن نگهش دار و برای کسی نفرست مگر با تصمیم خودت.</p>
+            <div className="text-sm leading-7 rounded-2xl px-3 py-2 mb-4" style={{ background: "var(--surface2)" }}>
+              <p className="font-bold">پیش‌نمایش محتوای فایل کامل:</p>
+              <p>کارت‌ها {num(ctx.data.cards.length)} · یادداشت‌ها {num(ctx.data.notes.length)} · ایده‌ها {num(ctx.data.ideas.length)} · هدف‌ها {num(ctx.data.goals.length)} · پرامپت‌ها {num(ctx.data.builds.length)} · فلش‌کارت‌ها {num(ctx.data.flashcards.length)} · منابع شخصی {num(ctx.data.sources.length)} · سابقه‌ی همگام‌سازی {num(ctx.data.syncLogs.length)} · تنظیمات و نقشه‌ی رشد هم داخل فایل‌اند.</p>
+              <p>خروجی اشتراکی کمینه فقط {num(ctx.data.cards.filter((c) => c.saved).length)} کارت ذخیره‌شده را دارد؛ بدون تنظیمات، منابع، سابقه و پرامپت.</p>
+            </div>
             <Field label="گذرواژه‌ی رمزگذاری (اختیاری)">
               <input aria-label="گذرواژه‌ی خروجی رمزدار" type="password" value={exportPassword} onChange={(e) => setExportPassword(e.target.value)} placeholder="اگر بنویسی، فایل رمزدار دانلود می‌شود" />
             </Field>
@@ -3305,6 +3347,12 @@ function SettingsView({ ctx }: { ctx: Ctx }) {
                 setExportWarn(false);
                 ctx.setNotice("خروجی بدون یادداشت و هدف دانلود شد.");
               }}>بدون یادداشت و هدف</Btn>
+              <Btn onClick={async () => {
+                const r = await api.exportData({ mode: "share" });
+                downloadText("muse-farsi-share.json", r.payloadJson);
+                setExportWarn(false);
+                ctx.setNotice("خروجی اشتراکی کمینه دانلود شد؛ فقط کارت‌های ذخیره‌شده داخلش است.");
+              }}>خروجی اشتراکی کمینه</Btn>
               <Btn onClick={() => setExportWarn(false)}>لغو</Btn>
             </div>
           </Modal>
@@ -3379,12 +3427,33 @@ function Help({ ctx }: { ctx: Ctx }) {
     { title: "نسخه‌ی عمومی برای دیگران", body: "این پروژه طوری مستند شده که بتواند عمومی منتشر شود تا هر کس نسخه‌ی شخصی خودش را داشته باشد. نسخه‌ی هر کاربر باید با داده‌ی خالی و شخصی خودش شروع شود؛ هیچ داده‌ای از کاربر فعلی در نسخه‌ی عمومی نیست و هر کس زمان‌بندی، اتصال‌ها و تأییدهای خودش را دارد. مدل داده و خروجی داده نسخه‌دار و قابل مهاجرت‌اند تا بازسازی پروژه برای یک کاربر دیگر ممکن باشد." },
     { title: "چطور استفاده کنم؟", body: "از «۳ دقیقه‌ی امروز» بالای خانه شروع کن: یک اقدام اصلی با تیک همان‌جا. کارت‌ها سقف خوانده‌نشده دارند تا دیوار بدهی نشوند و فلش‌کارت‌ها داخل برنامه با چهار درجه مرور می‌شوند. هر فکر خامی را با دکمه‌ی «+ یادداشت» وسط ناوبری همان لحظه بنویس. ایده‌ی خوب را به هدف تبدیل کن و قدم‌هایش را تیک بزن. برای قابلیت تازه در «ابزارها» یا «شخصی‌سازی» پرامپت بساز، کپی کن و در گفت‌وگوی تازه‌ای با Muse بچسبان و بفرست. رشدت را در «گزارش» ببین؛ نقشه‌ی صورت فلکی در نمای اول است و اقدام امروز کنارش آمده." },
   ];
+  const [q, setQ] = useState("");
+  const readyQuestions = ["چطور ابزار بسازم؟", "همگام‌سازی چطور کار می‌کند؟", "حریم خصوصی من چطور حفظ می‌شود؟", "خروجی داده چطور بگیرم؟"];
+  const shown = blocks.filter((b) => !q.trim() || `${b.title} ${b.body}`.includes(q.trim())
+    || (q.includes("ابزار") && b.title.includes("ابزار"))
+    || (q.includes("همگام") && b.title.includes("همگام"))
+    || (q.includes("حریم") && b.title.includes("حریم"))
+    || (q.includes("خروجی") && b.title.includes("خروجی")));
+  const short = (body: string) => body.split(/(?<=[.!؟])\s+/).slice(0, 3).join(" ");
   return (
     <div className="space-y-3">
-      {blocks.map((b) => (
+      <input aria-label="جست‌وجو در راهنما" value={q} onChange={(e) => setQ(e.target.value)} placeholder="در راهنما جست‌وجو کن…" />
+      <div className="flex gap-2 flex-wrap">
+        {readyQuestions.map((question) => (
+          <Chip key={question} active={q === question} onClick={() => setQ(q === question ? "" : question)}>{question}</Chip>
+        ))}
+      </div>
+      {shown.length === 0 && <p className="text-sm" style={{ color: "var(--dim)" }}>چیزی با این واژه در راهنما پیدا نشد.</p>}
+      {shown.map((b) => (
         <section key={b.title} className="rounded-3xl p-5" style={{ background: "var(--surface)", border: "1px solid var(--border)" }}>
           <h2 className="font-bold mb-2">{b.title}</h2>
-          <p className="leading-8 text-[15px]">{num(b.body)}</p>
+          <p className="leading-8 text-[15px]">{num(short(b.body))}</p>
+          {short(b.body).length < b.body.length && (
+            <details className="mt-2">
+              <summary className="font-bold cursor-pointer py-1 text-sm" style={{ color: "var(--accent)" }}>بیشتر بدان</summary>
+              <p className="leading-8 text-[15px] mt-1">{num(b.body)}</p>
+            </details>
+          )}
         </section>
       ))}
     </div>
@@ -3708,6 +3777,7 @@ function ModuleWorkspace({ ctx, def, onBack }: { ctx: Ctx; def: ModuleDef; onBac
           این فرم ممکن است داده‌ی حساس داشته باشد. فقط لازم‌ترین را بنویس؛ ورودی در همین برنامه می‌ماند و فقط با کپی یا ارسال خودت بیرون می‌رود. تشخیص یا جای درمانگر و مشاوره‌ی حرفه‌ای نیست.
         </p>
       )}
+      {def.id === "memento-flashcards" && <FlashcardManager ctx={ctx} />}
       {def.id === "memento-flashcards" && ctx.data.flashcards.length > 0 && (
         <section aria-label="سابقه‌ی فلش‌کارت‌های قبلی" className="rounded-3xl p-4 mb-4" style={cardStyle}>
           <h3 className="font-bold mb-1">سابقه‌ی قبلی تو حفظ شده است</h3>

@@ -101,3 +101,42 @@ export function branchScore(evidence: {
   const stage = score >= 16 ? "پربار" : score >= 6 ? "در حال رشد" : "جوانه";
   return { score, stage, reasons };
 }
+
+// Stepwise data-model migration transforms (pure, fixture-tested):
+// each step only fills new fields with defaults and never drops records
+// or rewrites user content.
+export function migrateCardFields<T extends Record<string, unknown>>(card: T, fromVersion: number): T {
+  const next: Record<string, unknown> = { ...card };
+  if (fromVersion < 6) {
+    next.syncSource ??= null; next.syncSourceId ??= null;
+    next.syncSourceUpdatedAt ??= null; next.syncedAt ??= null; next.syncHash ??= null;
+  }
+  if (fromVersion < 7) { next.personalSourceId ??= null; next.personalSourceName ??= ""; }
+  if (fromVersion < 8) { next.readAt ??= null; next.archivedAt ??= null; }
+  if (fromVersion < 9) { next.heldAt ??= null; }
+  return next as T;
+}
+
+export function migrateGoalFields<T extends Record<string, unknown>>(goal: T, fromVersion: number): T {
+  const next: Record<string, unknown> = { ...goal };
+  if (fromVersion < 6) {
+    next.syncSource ??= null; next.syncSourceId ??= null;
+    next.syncSourceUpdatedAt ??= null; next.syncedAt ??= null; next.syncHash ??= null;
+    next.currentState ??= ""; next.updatedAt ??= 0;
+  }
+  if (fromVersion < 8) { next.plan ??= null; }
+  return next as T;
+}
+
+export function migrateSettingsFields<T extends Record<string, unknown>>(settings: T, fromVersion: number): T {
+  const next: Record<string, unknown> = { ...settings };
+  if (fromVersion < 6) { next.deletedSyncKeys ??= []; }
+  if (fromVersion < 7) { next.syncConnections ??= { feed: true, goals: true, ideas: true }; }
+  if (fromVersion < 8) {
+    next.syncPaused ??= false; next.autoUpdateCheck ??= true; next.weeklyGoalId ??= null;
+  }
+  if (fromVersion < 9) {
+    next.noEgress ??= false; next.skippedToday ??= { date: "", ids: [] };
+  }
+  return next as T;
+}

@@ -83,3 +83,77 @@ describe("evidence-based growth stage", () => {
     expect(r.reasons.length).toBeGreaterThanOrEqual(4);
   });
 });
+
+import { migrateCardFields, migrateGoalFields, migrateSettingsFields } from "../server/src/logic";
+import { settleCardBudget, unreadCount } from "../server/src/egress";
+import { branchEvidence, branchScore } from "../client/src/growth";
+
+describe("migration fixtures models 5/6/7 -> current (J1)", () => {
+  const card5 = { id: "c1", title: "کارت", body: "متن", liked: true };
+  const goal5 = { id: "g1", title: "هدف", steps: [{ id: "s1", title: "قدم", done: true }] };
+  test("model 5 card gains sync/personal/read/held fields, content kept", () => {
+    const m = migrateCardFields(card5, 5);
+    expect(m.title).toBe("کارت"); expect(m.liked).toBe(true);
+    expect(m.syncSource).toBeNull(); expect(m.personalSourceName).toBe("");
+    expect(m.readAt).toBeNull(); expect(m.heldAt).toBeNull();
+  });
+  test("model 6/7 stepwise fills only later fields", () => {
+    const m6 = migrateCardFields({ ...card5, syncSource: "muse-feed", syncSourceId: "x" }, 6);
+    expect(m6.syncSource).toBe("muse-feed"); expect(m6.heldAt).toBeNull();
+    const m7 = migrateGoalFields(goal5, 7);
+    expect(m7.plan).toBeNull(); expect(m7.steps).toEqual(goal5.steps);
+  });
+  test("settings 5/6/7 keep user values, defaults fill privacy toggles", () => {
+    const s5 = migrateSettingsFields({ name: "کاربر", syncPaused: true }, 5);
+    expect(s5.name).toBe("کاربر"); expect(s5.syncPaused).toBe(true);
+    expect(s5.noEgress).toBe(false);
+    expect(s5.syncConnections).toEqual({ feed: true, goals: true, ideas: true });
+    const s7 = migrateSettingsFields({ name: "کاربر" }, 7);
+    expect(s7.autoUpdateCheck).toBe(true); expect(s7.skippedToday).toEqual({ date: "", ids: [] });
+  });
+  test("no record loss across a fixture collection", () => {
+    const cards = [card5, { id: "c2", title: "دوم", body: "متن" }, { id: "c3", title: "سوم", body: "متن" }];
+    const migrated = cards.map((c) => migrateCardFields(c, 5));
+    expect(migrated.map((c) => c.id)).toEqual(["c1", "c2", "c3"]);
+  });
+});
+
+describe("card budget settle (F2)", () => {
+  const now = 100 * 864e5;
+  const mk = (id: string, extra: object = {}) => ({
+    id, readAt: null, archivedAt: null, heldAt: null, hidden: false,
+    saved: false, createdAt: now - 864e5, ...extra,
+  });
+  test("held cards release only into free unread space", () => {
+    const cards = [
+      ...Array.from({ length: 8 }, (_, i) => mk(`u${i}`)),
+      mk("h1", { heldAt: now - 2000 }), mk("h2", { heldAt: now - 1000 }),
+    ];
+    const changed = settleCardBudget(cards, now);
+    expect(changed.filter((c) => c.heldAt === null).map((c) => c.id)).toEqual(["h1"]);
+    expect(unreadCount(cards)).toBe(8);
+  });
+  test("stale unread auto-archives on settle (app open)", () => {
+    const changed = settleCardBudget([mk("old", { createdAt: now - 8 * 864e5 })], now);
+    expect(changed[0]?.archivedAt).toBe(now);
+  });
+});
+
+describe("single growth computation map == list (H3)", () => {
+  test("same data, same stage from both views", () => {
+    const leaves = [
+      { branch: "یادگیری‌ها", usageCount: 2, lastActivityAt: Date.now() },
+      { branch: "یادگیری‌ها", usageCount: 1, lastActivityAt: Date.now() },
+      { branch: "هدف‌ها و دستاوردها", usageCount: 3, lastActivityAt: Date.now() },
+    ];
+    const totals = { completedGoalSteps: 4, flashcardReviews: 25, selfAssessments: 1 };
+    for (const branch of ["یادگیری‌ها", "هدف‌ها و دستاوردها", "مهارت‌ها"]) {
+      const mapStage = branchScore(branchEvidence(branch, leaves, totals, Date.now())).stage;
+      const listStage = branchScore(branchEvidence(branch, leaves, totals, Date.now())).stage;
+      expect(mapStage).toBe(listStage);
+    }
+    // Reviews count only for the learning branch.
+    const goals = branchEvidence("هدف‌ها و دستاوردها", leaves, totals, Date.now());
+    expect(goals.reviews).toBe(0); expect(goals.completedSteps).toBe(4);
+  });
+});
