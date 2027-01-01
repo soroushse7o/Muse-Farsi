@@ -1,0 +1,39 @@
+# وابستگی‌ها
+node_modules/
+.bun-cache/
+
+# خروجی ساخت
+client/dist/
+server/dist/
+.space-build/
+.space-build-cvm/
+*.tsbuildinfo
+.tsbuildinfo*
+
+# داده‌ی کاربر و پایگاه داده‌ی محلی — هرگز وارد مخزن نشود
+app.db
+app.db-shm
+app.db-wal
+*.db
+*.db-shm
+*.db-wal
+blobs/
+
+# محیط داخلی ساخت و بازبینی
+.harness/
+audits/
+.xmds-icon
+
+# رازها و تنظیمات محلی
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# سیستم‌عامل و ویرایشگر
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+*.log

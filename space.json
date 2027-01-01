@@ -1,0 +1,8 @@
+{
+  "description": "A personal Persian right-to-left space for reading useful cards, developing ideas, tracking goals, building custom agent tools, and viewing growth status and reports.",
+  "entry": "client/dist/index.html",
+  "name": "Muse فارسی",
+  "platformVersion": 33,
+  "runtime": "typescript",
+  "slug": "muse-frsy"
+}
