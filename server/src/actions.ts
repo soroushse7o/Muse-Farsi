@@ -6,7 +6,7 @@ import { defineAction, z, type ActionsModule, type Ctx } from "@hatch/space-sdk"
 import { eq } from "drizzle-orm";
 import * as schema from "./schema";
 
-export const APP_VERSION = "1.8.0";
+export const APP_VERSION = "1.9.0";
 export const DATA_VERSION = 6;
 
 const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
@@ -14,6 +14,33 @@ const now = () => Date.now();
 
 const hexColor = z.string().regex(/^#[0-9a-fA-F]{6}$/);
 const hexOrEmpty = z.union([hexColor, z.literal("")]);
+// Update check (app 1.9.0): the last REAL comparison against the public
+// repository. updateAvailable is only ever true when a fetched/recorded
+// latestVersion is strictly newer than APP_VERSION and there was no error;
+// every other state (never checked, equal/older, fetch failure) shows no
+// banner anywhere. See docs/UPDATE.md.
+const semverString = z.string().regex(/^\d+\.\d+\.\d+$/);
+const updateStatusSchema = z.object({
+  currentVersion: semverString.default(APP_VERSION),
+  latestVersion: semverString.nullable().default(null),
+  updateAvailable: z.boolean().default(false),
+  checkedAt: z.number().nullable().default(null),
+  releaseNotes: z.string().max(8000).default(""),
+  error: z.string().nullable().default(null),
+  source: z.string().max(120).default(""),
+});
+type UpdateStatus = z.infer<typeof updateStatusSchema>;
+const DEFAULT_UPDATE_STATUS: UpdateStatus = {
+  currentVersion: APP_VERSION, latestVersion: null, updateAvailable: false,
+  checkedAt: null, releaseNotes: "", error: null, source: "",
+};
+const updatePromptSchema = z.object({
+  version: semverString.nullable().default(null),
+  text: z.string().max(20000).default(""),
+  status: z.enum(["prompt-ready", "copied", "sent", "pending", "created", "failed"]).default("prompt-ready"),
+  updatedAt: z.number().nullable().default(null),
+});
+const DEFAULT_UPDATE_PROMPT = { version: null, text: "", status: "prompt-ready" as const, updatedAt: null };
 const settingsSchema = z.object({
   name: z.string().default(""),
   experience: z.string().default(""),
@@ -49,6 +76,13 @@ const settingsSchema = z.object({
   // Synced records the user deleted in-app ("source:sourceId"): sync must
   // never resurrect them; deletions do not propagate in either direction.
   deletedSyncKeys: z.array(z.string()).default([]),
+  // Last real update check + the version whose banner the user postponed
+  // («بعداً» hides that version only; a newer one reappears) + the edited
+  // in-place update prompt exactly as copied. Server-managed: saveSettings
+  // preserves these so a settings save can never fake or wipe them.
+  updateStatus: updateStatusSchema.default(DEFAULT_UPDATE_STATUS),
+  dismissedUpdateVersion: semverString.nullable().default(null),
+  updatePrompt: updatePromptSchema.default(DEFAULT_UPDATE_PROMPT),
 });
 type Settings = z.infer<typeof settingsSchema>;
 
@@ -645,9 +679,65 @@ async function syncStatus(ctx: Ctx) {
   };
 }
 
+// ---- Update check + in-place update (به‌روزرسانی درجا, app 1.9.0) ----
+// The app really fetches the public repository's package.json + CHANGELOG
+// and semver-compares against APP_VERSION. The daily agent may instead
+// record a check it performed (recordUpdateCheck); both paths share the
+// same server-side comparison, so neither can fake an update banner.
+// The update itself is manual-only, like every prompt in this app: the UI
+// prepares a precise copy-ready prompt and the user's own Muse updates
+// this existing Space in place, preserving all data. See docs/UPDATE.md.
+const UPDATE_PACKAGE_URL = "https://raw.githubusercontent.com/soroushse7o/Muse-Farsi/main/package.json";
+const UPDATE_CHANGELOG_URL = "https://raw.githubusercontent.com/soroushse7o/Muse-Farsi/main/CHANGELOG.md";
+function compareSemver(a: string, b: string): number {
+  const pa = a.split(".").map(Number); const pb = b.split(".").map(Number);
+  for (let i = 0; i < 3; i++) { const d = (pa[i] ?? 0) - (pb[i] ?? 0); if (d !== 0) return d; }
+  return 0;
+}
+function normalizeUpdateStatus(raw: UpdateStatus): UpdateStatus {
+  // Recompute against the RUNNING app version: after an in-place update the
+  // stored status may name the version just installed, which must no
+  // longer count as an available update.
+  const latest = raw.latestVersion;
+  return {
+    ...raw, currentVersion: APP_VERSION,
+    updateAvailable: !!latest && !raw.error && compareSemver(latest, APP_VERSION) > 0,
+  };
+}
+async function storeUpdateStatus(ctx: Ctx, status: UpdateStatus): Promise<UpdateStatus> {
+  const normalized = normalizeUpdateStatus(status);
+  const s = await getSettings(ctx);
+  s.updateStatus = normalized;
+  await saveSettings(ctx, s);
+  ctx.invalidateQueries();
+  return normalized;
+}
+async function fetchUpdateText(url: string): Promise<string> {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 15000);
+  try {
+    const res = await fetch(`${url}?t=${Date.now()}`, {
+      signal: ctrl.signal, cache: "no-store",
+      headers: { accept: "text/plain, application/json", "user-agent": `Muse-Farsi-Update-Check/${APP_VERSION}` },
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    return await res.text();
+  } finally { clearTimeout(timer); }
+}
+function topChangelogSection(md: string): string {
+  const lines = md.split("\n");
+  const start = lines.findIndex((l) => /^##\s+/.test(l));
+  if (start < 0) return "";
+  const rest = lines.slice(start + 1);
+  const end = rest.findIndex((l) => /^##\s+/.test(l));
+  const body = (end < 0 ? rest : rest.slice(0, end)).join("\n").trim();
+  const heading = (lines[start] ?? "").replace(/^##\s+/, "").trim();
+  return `${heading}\n\n${body}`.trim().slice(0, 4000);
+}
+
 export const Actions = {
   getState: defineAction({
-    description: "Returns the full app state: settings, cards, ideas, goals, builds, tree nodes, events, learnings and Muse sync status/log.",
+    description: "Returns the full app state: settings, cards, ideas, goals, builds, tree nodes, events, learnings, Muse sync status/log and the last real update-check status.",
     request: z.object({}),
     response: z.object({
       appVersion: z.string(), dataVersion: z.number(),
@@ -665,6 +755,7 @@ export const Actions = {
         totals: z.object({ goals: z.number(), cards: z.number(), ideas: z.number(), nodes: z.number() }),
       }),
       syncLogs: z.array(syncLogSchema),
+      update: updateStatusSchema,
     }),
     async handler(ctx) {
       await ensureSeed(ctx);
@@ -694,7 +785,7 @@ export const Actions = {
       flashcards.sort((a, b) => a.dueAt - b.dueAt);
       const backups = (await loadBackupRows(ctx)).map(backupMeta);
       const sync = await syncStatus(ctx);
-      return { appVersion: APP_VERSION, dataVersion: DATA_VERSION, settings, cards, ideas, goals, builds, nodes, events, learnings, notes, moduleItems, flashcards, backups, sync: sync.status, syncLogs: sync.logs };
+      return { appVersion: APP_VERSION, dataVersion: DATA_VERSION, settings: { ...settings, updateStatus: normalizeUpdateStatus(settings.updateStatus) }, cards, ideas, goals, builds, nodes, events, learnings, notes, moduleItems, flashcards, backups, sync: sync.status, syncLogs: sync.logs, update: normalizeUpdateStatus(settings.updateStatus) };
     },
   }),
 
@@ -704,7 +795,7 @@ export const Actions = {
     response: okResponse,
     async handler(ctx, args) {
       const prev = await getSettings(ctx);
-      const next = { ...args.settings, seeded: prev.seeded, deletedSeedKeys: prev.deletedSeedKeys, deletedSyncKeys: prev.deletedSyncKeys, lastDailyDate: prev.lastDailyDate, schemaVersion: prev.schemaVersion };
+      const next = { ...args.settings, seeded: prev.seeded, deletedSeedKeys: prev.deletedSeedKeys, deletedSyncKeys: prev.deletedSyncKeys, lastDailyDate: prev.lastDailyDate, schemaVersion: prev.schemaVersion, updateStatus: prev.updateStatus, dismissedUpdateVersion: prev.dismissedUpdateVersion, updatePrompt: prev.updatePrompt };
       await saveSettings(ctx, next);
       ctx.invalidateQueries();
       return { ok: true };
@@ -1529,8 +1620,97 @@ export const Actions = {
     },
   }),
 
+  checkUpdate: defineAction({
+    description: "Really fetches the public Muse-Farsi repository package.json and CHANGELOG from GitHub, semver-compares the latest version with the running app version, stores the result, and returns it. On any fetch/parse failure updateAvailable is false with an honest error; an update is reported only when the repository version is strictly newer.",
+    request: z.object({}),
+    response: updateStatusSchema,
+    async handler(ctx) {
+      const checkedAt = now();
+      try {
+        const [pkgText, changelogText] = await Promise.all([
+          fetchUpdateText(UPDATE_PACKAGE_URL),
+          fetchUpdateText(UPDATE_CHANGELOG_URL),
+        ]);
+        let latest: unknown = null;
+        try { latest = (JSON.parse(pkgText) as { version?: unknown }).version; } catch { latest = null; }
+        if (typeof latest !== "string" || !/^\d+\.\d+\.\d+$/.test(latest)) {
+          throw new Error("نسخه‌ی مخزن خوانا نبود");
+        }
+        const releaseNotes = topChangelogSection(changelogText);
+        if (!releaseNotes) throw new Error("تغییرات نسخه‌ی مخزن خوانا نبود");
+        return await storeUpdateStatus(ctx, {
+          currentVersion: APP_VERSION, latestVersion: latest,
+          updateAvailable: compareSemver(latest, APP_VERSION) > 0,
+          checkedAt, releaseNotes, error: null, source: "github-raw",
+        });
+      } catch (e) {
+        const detail = e instanceof Error && e.name === "AbortError"
+          ? "پاسخ مخزن گیت‌هاب بیش از حد طول کشید"
+          : e instanceof Error && /^HTTP \d+$/.test(e.message)
+            ? `مخزن گیت‌هاب پاسخ خطا داد (${e.message})`
+            : e instanceof Error && e.message
+              ? e.message
+              : "دسترسی به مخزن گیت‌هاب ناموفق بود";
+        return await storeUpdateStatus(ctx, {
+          currentVersion: APP_VERSION, latestVersion: null, updateAvailable: false,
+          checkedAt, releaseNotes: "", error: detail, source: "github-raw",
+        });
+      }
+    },
+  }),
+
+  recordUpdateCheck: defineAction({
+    description: "Records an update check performed by the user's own Muse agent (e.g. the daily sync job): validates latestVersion as strict semver, applies the same server-side comparison against the running app version, stores and returns the status. Equal or older versions never produce an update banner.",
+    request: z.object({
+      latestVersion: semverString,
+      releaseNotes: z.string().max(8000).optional(),
+      checkedAt: z.number().int().positive().optional(),
+      source: z.string().max(120).optional(),
+    }),
+    response: updateStatusSchema,
+    async handler(ctx, args) {
+      return await storeUpdateStatus(ctx, {
+        currentVersion: APP_VERSION, latestVersion: args.latestVersion,
+        updateAvailable: compareSemver(args.latestVersion, APP_VERSION) > 0,
+        checkedAt: args.checkedAt ?? now(),
+        releaseNotes: (args.releaseNotes ?? "").slice(0, 8000),
+        error: null, source: args.source ?? "daily-agent",
+      });
+    },
+  }),
+
+  dismissUpdate: defineAction({
+    description: "Postpones the update banner for exactly one version («بعداً»); a newer version will show the banner again, and Settings always shows the true status.",
+    request: z.object({ version: semverString }),
+    response: okResponse,
+    async handler(ctx, args) {
+      const s = await getSettings(ctx);
+      s.dismissedUpdateVersion = args.version;
+      await saveSettings(ctx, s);
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  saveUpdatePrompt: defineAction({
+    description: "Saves the in-place update prompt exactly as edited/copied by the user, with its honest manual status (prompt-ready/copied/sent/pending/created/failed). Nothing is sent anywhere.",
+    request: z.object({
+      version: semverString,
+      text: z.string().trim().min(1).max(20000),
+      status: z.enum(["prompt-ready", "copied", "sent", "pending", "created", "failed"]),
+    }),
+    response: okResponse,
+    async handler(ctx, args) {
+      const s = await getSettings(ctx);
+      s.updatePrompt = { version: args.version, text: args.text, status: args.status, updatedAt: now() };
+      await saveSettings(ctx, s);
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
   exportData: defineAction({
-    description: "Exports all app data as versioned JSON, including Muse sync identity fields and sync log (no secrets or tokens).",
+    description: "Exports all app data as versioned JSON, including Muse sync identity fields, sync log and the last update-check status (no secrets or tokens).",
     request: z.object({}),
     response: z.object({ payloadJson: z.string() }),
     async handler(ctx) {
@@ -1538,6 +1718,9 @@ export const Actions = {
       const data: Record<string, unknown> = {
         app: "muse-farsi", appVersion: APP_VERSION, dataVersion: DATA_VERSION,
         exportedAt: new Date().toISOString(), settings,
+        // Carried for transparency; import deliberately resets it (below) so
+        // an imported file can never fabricate an update banner.
+        updateStatus: normalizeUpdateStatus(settings.updateStatus),
       };
       for (const c of COLLECTIONS) data[c] = await loadDocs(ctx, c);
       return { payloadJson: JSON.stringify(data, null, 2) };
@@ -1593,7 +1776,10 @@ export const Actions = {
         }
       }
       if (importedSettings.success && args.mode === "replace") {
-        await saveSettings(ctx, { ...importedSettings.data, seeded: true });
+        // Update state is reset on import: only a real check against the
+        // repository (or the daily agent) may ever raise an update banner.
+        await saveSettings(ctx, { ...importedSettings.data, seeded: true, updateStatus: DEFAULT_UPDATE_STATUS, dismissedUpdateVersion: null, updatePrompt: DEFAULT_UPDATE_PROMPT });
+        reasons.push("update: وضعیت به‌روزرسانی فایل وارد نشد و صفر شد؛ بررسی واقعی تازه لازم است");
       }
       ctx.invalidateQueries();
       return { ok: true, error: null, imported, rejected, reasons: reasons.slice(0, 8) };
@@ -1621,7 +1807,7 @@ export const Actions = {
         if (actual !== expected) return { ok: false, error: "راستی‌آزمایی بازیابی ناموفق بود؛ داده‌ی پیش از بازیابی هم پشتیبان گرفته شده است.", restored };
       }
       const settings = settingsSchema.safeParse(row.data.settings ?? {});
-      if (settings.success) await saveSettings(ctx, { ...settings.data, seeded: true });
+      if (settings.success) await saveSettings(ctx, { ...settings.data, seeded: true, updateStatus: DEFAULT_UPDATE_STATUS, dismissedUpdateVersion: null, updatePrompt: DEFAULT_UPDATE_PROMPT });
       ctx.invalidateQueries();
       return { ok: true, error: null, restored };
     },

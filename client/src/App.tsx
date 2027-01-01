@@ -182,6 +182,7 @@ export function App() {
   const [noteEditing, setNoteEditing] = useState<QuickNote | "new" | null>(null);
   const [moduleOpenId, setModuleOpenId] = useState<string | null>(null);
   const [globalSearch, setGlobalSearch] = useState(false);
+  const [updatePromptOpen, setUpdatePromptOpen] = useState(false);
   const [notice, setNotice] = useState("");
   useEffect(() => {
     if (!notice) return;
@@ -259,6 +260,19 @@ export function App() {
       </header>
 
       <main className="max-w-3xl mx-auto px-4 pb-44">
+        {data.update.updateAvailable && data.update.latestVersion && s.dismissedUpdateVersion !== data.update.latestVersion && (
+          <div role="status" className="mb-4 rounded-3xl p-4" style={{ background: "var(--surface)", border: "1px solid var(--accent)" }}>
+            <p className="font-bold">نسخه‌ی {num(data.update.latestVersion)} «Muse فارسی» آمده است</p>
+            <p className="text-sm leading-7 mt-1" style={{ color: "var(--dim)" }}>
+              نسخه‌ی فعلی تو {num(data.appVersion)} است. به‌روزرسانی درجا انجام می‌شود: بدون نصب از اول و با حفظ همه‌ی داده‌ها، تنظیمات و زمان‌بندی‌ها.
+            </p>
+            <div className="flex gap-2 flex-wrap mt-3">
+              <Btn primary onClick={() => setUpdatePromptOpen(true)}><Sparkles size={17} /> به‌روزرسانی درجا</Btn>
+              <Btn onClick={() => goSection("settings")}>دیدن تغییرات نسخه</Btn>
+              <Btn onClick={() => ctx.run(() => api.dismissUpdate({ version: data.update.latestVersion ?? "" }), "یادآوری این نسخه کنار گذاشته شد؛ در تنظیمات هر وقت خواستی هست.")}>بعداً</Btn>
+            </div>
+          </div>
+        )}
         {state.error && (
           <div role="alert" className="mb-4 rounded-2xl px-4 py-3 text-sm flex items-center justify-between gap-2" style={{ background: "#fef3c7", color: "#78350f" }}>
             <span>تازه‌سازی داده‌ها ناموفق بود؛ داده‌ی قبلی را می‌بینی.</span>
@@ -282,6 +296,7 @@ export function App() {
         </div>
       )}
       {globalSearch && <GlobalSearch ctx={ctx} onClose={() => setGlobalSearch(false)} />}
+      {updatePromptOpen && data.update.updateAvailable && <UpdatePromptModal ctx={ctx} onClose={() => setUpdatePromptOpen(false)} />}
       <nav aria-label="ناوبری اصلی" className="fixed bottom-0 inset-x-0 z-40 pb-safe" style={{ background: "var(--surface)", borderTop: "1px solid var(--border)" }}>
         {/* Symmetric layout: three entries, quick note exactly in the geometric
             center, three entries. Every icon sits in the same fixed 36px frame
@@ -726,6 +741,115 @@ function SyncPanel({ ctx }: { ctx: Ctx }) {
           <pre className="whitespace-pre-wrap text-sm leading-7 rounded-2xl p-3 mt-1" style={{ background: "var(--surface2)", fontFamily: "inherit" }}>{SYNC_REQUEST_PROMPT}</pre>
         </details>
       </div>
+    </div>
+  );
+}
+
+// ---- به‌روزرسانی درجا (update check + in-place update prompt) ----
+// The banner exists ONLY when a real check found a strictly newer version
+// in the repository (updateAvailable === true) and the user has not
+// postponed that exact version. Never-checked / up-to-date / error states
+// render no banner, badge or dot anywhere; Settings always shows truth.
+function updatePromptText(ctx: Ctx): string {
+  const u = ctx.data.update;
+  const from = ctx.data.appVersion;
+  const to = u.latestVersion ?? "";
+  return `لطفاً اپ «Muse فارسی» من را درجا به‌روزرسانی کن؛ از نسخه‌ی ${from} به نسخه‌ی ${to}.
+
+مخزن پروژه: https://github.com/soroushse7o/Muse-Farsi
+
+دستور به‌روزرسانی:
+۱. اول README و فایل‌های spec/BUILD-SPEC.md و CHANGELOG.md و docs/UPDATE.md مخزن را کامل بخوان و تغییرات نسخه‌ی ${to} را بررسی کن.
+۲. همین Space موجود من را درجا به‌روز کن؛ نصب تازه و جدا نساز و هیچ داده‌ای را خالی نکن. همه‌ی داده‌ها، تنظیمات، تم‌ها و رنگ‌های ذخیره‌شده، زمان‌بندی‌ها (کارت روزانه و همگام‌ساز خودکار) و وضعیت همگام‌سازی با Muse باید دقیقاً حفظ شوند.
+۳. پیش از هر مهاجرت داده، پشتیبان خودکار بگیر و مهاجرت‌ها را نسخه‌به‌نسخه و مرحله‌ای اجرا کن؛ هیچ رکوردی را بدون دلیل حذف یا بازنویسی نکن.
+۴. مدل فقط‌دستی پرامپت‌ها حفظ شود: هیچ ارسال مستقیمی به برنامه اضافه نکن.
+۵. اگر هنگام بررسی یا ساخت هشدار امنیتی یا ریسک اجرای کد دیدی، متوقف شو، هشدار را ساده برایم توضیح بده و فقط با تأیید صریح خودم ادامه بده.
+۶. بعد از به‌روزرسانی در اندازه‌ی گوشی بررسی کن: خانه و کارت‌ها، یادداشت سریع در مرکز ناوبری پایین، ایده‌ها، هدف‌ها، شخصی‌سازی و ابزارها، گزارش و نقشه‌ی رشد، پنل همگام‌سازی و بخش «به‌روزرسانی» در تنظیمات باید بدون خطا و به‌هم‌ریختگی باز شوند و داده‌هایم سر جایشان باشند.
+۷. در پایان گزارش بده: نسخه‌ی قبلی و جدید، اینکه پشتیبان گرفته شد، چه مهاجرت‌هایی اجرا شد، نتیجه‌ی بررسی گوشی و اگر چیزی ناموفق بود صادقانه همان را بگو.`;
+}
+
+function UpdatePromptModal({ ctx, onClose }: { ctx: Ctx; onClose: () => void }) {
+  const u = ctx.data.update;
+  const saved = ctx.s.updatePrompt;
+  const version = u.latestVersion ?? "";
+  const initial = saved.version === version && saved.text ? saved.text : updatePromptText(ctx);
+  const textRef = useRef(initial);
+  const status = saved.version === version ? saved.status : "prompt-ready";
+  return (
+    <PromptPage
+      title={`به‌روزرسانی درجا به نسخه‌ی ${num(version)}`}
+      text={initial}
+      status={status}
+      onClose={onClose}
+      onSaveText={async (text) => {
+        textRef.current = text;
+        await api.saveUpdatePrompt({ version, text, status: status as "prompt-ready" | "copied" | "sent" | "pending" | "created" | "failed" });
+      }}
+      onStatus={(next) => ctx.run(
+        () => api.saveUpdatePrompt({ version, text: textRef.current, status: next }),
+        next === "copied" ? "پرامپت به‌روزرسانی کپی و ذخیره شد؛ هنوز فرستاده نشده است." : `وضعیت به‌روزرسانی «${PROMPT_STATUS_FA[next] ?? next}» با تأیید دستی تو ثبت شد.`,
+      )}
+    />
+  );
+}
+
+function UpdatePanel({ ctx }: { ctx: Ctx }) {
+  const u = ctx.data.update;
+  const [checking, setChecking] = useState(false);
+  const [promptOpen, setPromptOpen] = useState(false);
+  const check = async () => {
+    setChecking(true);
+    try {
+      const r = await api.checkUpdate({});
+      ctx.setNotice(r.error
+        ? `بررسی به‌روزرسانی ناموفق بود: ${r.error}`
+        : r.updateAvailable
+          ? `نسخه‌ی ${num(r.latestVersion ?? "")} در مخزن آمده است.`
+          : "برنامه به‌روز است؛ نسخه‌ی تازه‌تری در مخزن نیست.");
+    } catch (e) {
+      ctx.setNotice(`بررسی به‌روزرسانی ناموفق بود: ${e instanceof Error ? e.message : "خطای نامشخص"}`);
+    } finally {
+      setChecking(false);
+      ctx.run(async () => ({}));
+    }
+  };
+  return (
+    <div>
+      <p className="text-sm leading-7" style={{ color: "var(--dim)" }}>
+        نسخه‌ی فعلی برنامه با نسخه‌ی مخزن گیت‌هاب مقایسه می‌شود. بررسی را خودت از همین‌جا انجام می‌دهی یا همگام‌ساز روزانه‌ی Muse نتیجه‌اش را ثبت می‌کند؛ فقط وقتی نسخه‌ی تازه‌تری واقعاً در مخزن باشد اعلان به‌روزرسانی دیده می‌شود.
+      </p>
+      <div className="mt-3 space-y-2 text-sm leading-7">
+        <p><span className="font-bold">نسخه‌ی فعلی:</span> {num(ctx.data.appVersion)}</p>
+        <p><span className="font-bold">آخرین بررسی:</span> {u.checkedAt ? jalali(u.checkedAt) : "هنوز بررسی نشده است"}</p>
+        {u.checkedAt && !u.error && (
+          u.updateAvailable
+            ? <p className="rounded-xl px-3 py-2" style={{ background: "var(--surface2)" }}>نسخه‌ی <b>{num(u.latestVersion ?? "")}</b> آمده است. با «به‌روزرسانی درجا» پرامپت دقیق آماده‌ی کپی می‌گیری تا Muse خودت همین نسخه را بدون نصب از اول و با حفظ همه‌ی داده‌ها به‌روز کند.</p>
+            : <p className="rounded-xl px-3 py-2" style={{ background: "var(--surface2)" }}>برنامه به‌روز است؛ نسخه‌ی مخزن {num(u.latestVersion ?? "")} است و نسخه‌ی تازه‌تری نیست.</p>
+        )}
+        {u.error && (
+          <p role="alert" className="rounded-xl px-3 py-2" style={{ background: "#fee2e2", color: "#7f1d1d" }}>
+            بررسی آخر ناموفق بود: {u.error}. تا وقتی بررسی موفقی انجام نشود هیچ اعلان به‌روزرسانی‌ای نشان داده نمی‌شود.
+          </p>
+        )}
+        {u.updateAvailable && ctx.s.dismissedUpdateVersion === u.latestVersion && (
+          <p style={{ color: "var(--dim)" }}>یادآوری این نسخه را با «بعداً» کنار گذاشته‌ای؛ اعلانش دیگر دیده نمی‌شود، ولی از همین‌جا هر وقت خواستی می‌توانی به‌روزرسانی درجا را شروع کنی. اگر نسخه‌ی تازه‌تری بیاید اعلان دوباره دیده می‌شود.</p>
+        )}
+        {u.updateAvailable && u.releaseNotes && (
+          <details>
+            <summary className="cursor-pointer py-1 font-bold">تغییرات نسخه‌ی {num(u.latestVersion ?? "")}</summary>
+            <pre className="whitespace-pre-wrap text-sm leading-7 rounded-2xl p-3 mt-1" style={{ background: "var(--surface2)", fontFamily: "inherit" }}>{num(u.releaseNotes)}</pre>
+          </details>
+        )}
+      </div>
+      <div className="flex gap-2 flex-wrap mt-3">
+        <Btn primary disabled={checking} onClick={check}>
+          <RefreshCw size={17} /> {checking ? "در حال بررسی مخزن…" : u.error ? "تلاش دوباره برای بررسی" : "بررسی به‌روزرسانی"}
+        </Btn>
+        {u.updateAvailable && (
+          <Btn onClick={() => setPromptOpen(true)}><Sparkles size={17} /> به‌روزرسانی درجا</Btn>
+        )}
+      </div>
+      {promptOpen && <UpdatePromptModal ctx={ctx} onClose={() => setPromptOpen(false)} />}
     </div>
   );
 }
@@ -2617,6 +2741,11 @@ function SettingsView({ ctx }: { ctx: Ctx }) {
       </details>
 
       <details open className="rounded-3xl p-5" style={{ background: "var(--surface)", border: "1px solid var(--border)" }}>
+        <summary className="font-bold cursor-pointer py-1">به‌روزرسانی</summary>
+        <div className="mt-3"><UpdatePanel ctx={ctx} /></div>
+      </details>
+
+      <details open className="rounded-3xl p-5" style={{ background: "var(--surface)", border: "1px solid var(--border)" }}>
         <summary className="font-bold cursor-pointer py-1">همگام‌سازی با Muse</summary>
         <div className="mt-3"><SyncPanel ctx={ctx} /></div>
       </details>
@@ -2677,7 +2806,7 @@ function SettingsView({ ctx }: { ctx: Ctx }) {
         <div className="mt-3">
         <p className="text-sm leading-7 mb-3" style={{ color: "var(--dim)" }}>
           خروجی شامل تنظیمات، کارت‌ها، یادداشت‌های سریع، ایده‌ها، هدف‌ها، ساخته‌ها، نقشه‌ی رشد و رویدادهاست؛ با شماره‌ی نسخه‌ی اپ و داده.
-          رمز یا توکنی در آن نیست. هنگام ورود، اول پیش‌نمایش می‌بینی و بین ادغام و جایگزینی انتخاب می‌کنی؛ جایگزینی پیش از اجرا پشتیبان خودکار می‌گیرد.
+          رمز یا توکنی در آن نیست. هنگام ورود، اول پیش‌نمایش می‌بینی و بین ادغام و جایگزینی انتخاب می‌کنی؛ جایگزینی پیش از اجرا پشتیبان خودکار می‌گیرد. وضعیت به‌روزرسانی داخل فایل هنگام ورود صفر می‌شود تا هیچ فایلی نتواند اعلان به‌روزرسانی ساختگی بسازد؛ فقط بررسی واقعی مخزن اعلان می‌آورد.
         </p>
         <div className="flex gap-2 flex-wrap">
           <Btn primary onClick={() => setExportWarn(true)}><Download size={17} /> گرفتن خروجی داده</Btn>
@@ -2763,6 +2892,7 @@ function Help({ ctx }: { ctx: Ctx }) {
     { title: "ابزارهای آماده و شخصی‌سازی؛ فقط مسیر دستی کپی", body: "«ابزارها» و «شخصی‌سازی» هر دو یک مسیر واحد و فقط دستی دارند: هدف، زمینه، ورودی‌ها، خروجی، محدودیت‌ها و سطح دسترسی را ساده وارد می‌کنی؛ پرامپت کامل، دقیق و شخصی‌سازی‌شده آماده‌ی کپی می‌شود، ویرایشت ذخیره می‌شود و همان متن ویرایش‌شده کپی می‌شود. هیچ ارسال مستقیمی در برنامه نیست و هیچ‌چیز خودکار برای دستیار فرستاده نمی‌شود؛ خودت گفت‌وگوی تازه‌ای با Muse باز می‌کنی، متن را می‌چسبانی و می‌فرستی تا مهارت، ابزار، نقش دستیار فرعی، زمان‌بندی یا اتصال با تأییدهای لازم ساخته شود. وضعیت‌ها فقط با تأیید تو جلو می‌روند: «پرامپت آماده»، «کپی‌شده»، «فرستاده‌شده/در انتظار ساخت» و «ساخته‌شده/ناموفق» با برچسب «تأیید دستی من»؛ گره‌ی نقشه‌ی رشد بعد از تأیید ساخته‌شدن ثبت می‌شود. دستیار فرعی ذاتاً موقت و برای یک وظیفه است؛ نسخه‌ی ماندگارش تعریف نقش/مهارت ذخیره‌شده‌ای است که هر بار از روی آن ساخته می‌شود و هنگام ساخت، یک وظیفه‌ی آزمایشی بی‌خطر هم با آن اجرا می‌شود. سابقه‌ی قبلی ابزارها پاک نشده و برای استفاده‌ی دوباره می‌ماند. طراح ابزار وب بر پایه‌ی WebMCP است که هنوز پیش‌نویس استاندارد و در مرحله‌ی آزمایش مرورگرهاست. پیامد روان‌درمانی و ساتوری بدون تشخیص‌اند و جای درمانگر یا مشاوره‌ی حرفه‌ای را نمی‌گیرند. ارسال، انتشار، خرید، حذف و فعال‌کردن زمان‌بندی یا اتصال همیشه تأیید جداگانه‌ی تو را می‌خواهد." },
     { title: "یادداشت سریع", body: "دکمه‌ی برجسته‌ی «+ یادداشت سریع» وسط ناوبری پایین در همه‌ی صفحه‌ها هست. ایده‌ی خام یا هر چیزی را همان لحظه بنویس و ذخیره کن؛ یادداشت در پنل صفحه‌ی اصلی و در بخش ایده‌ها دیده می‌شود. می‌توانی سنجاقش کنی، ویرایش یا حذفش کنی و با یک لمس به ایده یا هدف تبدیلش کنی. یادداشت‌ها در خروجی داده هم هستند." },
     { title: "همگام‌سازی خودکار با Muse", body: "هدف‌های بخش Goals، پست‌های Feed و ایده‌های Ideas در Muse به‌صورت خودکار و زمان‌بندی‌شده توسط دستیار خودت خوانده، به فارسی ترجمه و در همین اپ ثبت می‌شوند و نشان «از Muse» دارند؛ پیشرفت واقعی هدف‌ها هم برگ نقشه‌ی رشد می‌شود. خود برنامه به بخش‌های داخلی Muse دسترسی مستقیم ندارد، برای همین دکمه‌ی همگام‌سازی داخل اپ نیست؛ وضعیت و زمان آخرین اجرا در «تنظیمات» و «گزارش» دیده می‌شود و از همان‌جا می‌توانی متن درخواست اجرای دستی را کپی کنی و در گفت‌وگو بفرستی. همگام‌سازی تکراری نمی‌سازد، واکنش‌ها و قدم‌های تیک‌خورده و یادداشت‌هایت را حفظ می‌کند و حذف را خودکار منتقل نمی‌کند. هر کاربر فقط بخش‌های Muse خودش را با اجازه‌ی خودش همگام می‌کند و داده‌ای بین کاربران جابه‌جا نمی‌شود." },
+    { title: "بررسی به‌روزرسانی و به‌روزرسانی درجا", body: "در تنظیمات، بخش «به‌روزرسانی» نسخه‌ی فعلی برنامه را با نسخه‌ی مخزن گیت‌هاب مقایسه می‌کند: دکمه‌ی «بررسی به‌روزرسانی» واقعاً مخزن را می‌خواند و همگام‌ساز روزانه‌ی Muse هم می‌تواند نتیجه‌ی بررسی‌اش را ثبت کند. اعلان به‌روزرسانی فقط وقتی دیده می‌شود که نسخه‌ی تازه‌تری واقعاً در مخزن باشد؛ اگر برنامه به‌روز باشد، بررسی انجام نشده باشد یا بررسی خطا بدهد، هیچ اعلان و نشانی دیده نمی‌شود و تنظیمات همیشه وضعیت واقعی و زمان آخرین بررسی را نشان می‌دهد. «بعداً» فقط یادآوری همان نسخه را کنار می‌گذارد و نسخه‌ی تازه‌تر دوباره اعلان می‌آورد. خود به‌روزرسانی درجا و بدون نصب از اول انجام می‌شود: از داخل برنامه پرامپت دقیق آماده‌ی کپی می‌گیری، خودت در گفت‌وگو با Muse می‌فرستی و دستیارت همین نسخه را با حفظ همه‌ی داده‌ها، تنظیمات، تم‌ها، زمان‌بندی‌ها و وضعیت همگام‌سازی و با پشتیبان خودکار پیش از مهاجرت به‌روز می‌کند؛ هیچ ارسال مستقیمی در کار نیست و وضعیت‌ها با تأیید خودت جلو می‌روند." },
     { title: "نسخه‌ها و مسیر ارتقا", body: `نسخه‌ی اپ: ${ctx.data.appVersion} · نسخه‌ی مدل داده: ${ctx.data.dataVersion}. نسخه‌ی اپ و نسخه‌ی طرح داده جدا نگه داشته می‌شوند. خروجی داده با نسخه‌های قبلی سازگار می‌ماند و مهاجرت داده نسخه‌به‌نسخه با پشتیبان خودکار انجام می‌شود تا داده‌ی تو هنگام ارتقا حفظ شود. بخش‌ها، نوع کارت‌ها، قالب‌های هدف، نوع ساخته‌ها و شاخه‌های درخت ماژولار و داده‌محورند تا امکان تازه بدون بازنویسی هسته و با تنظیم نمایان/پنهان و سطح رابط مناسب اضافه شود. محتوای آغازین نسخه‌دار است و حذف‌شده‌ها برنمی‌گردند.` },
     { title: "حریم خصوصی", body: "همه‌ی داده‌ها فقط در فضای ذخیره‌ی شخصی تو می‌ماند؛ اشتراک عمومی، سرویس تحلیلی، ردیاب یا پایگاه داده‌ی بیرونی در کار نیست. برای جست‌وجوی خبر فقط موضوع کلی فرستاده می‌شود، نه نام، هدف‌ها یا یادداشت‌های تو. رمز و توکن در داده‌ها یا خروجی داده ذخیره نمی‌شود. متن صفحه‌های وب و فایل داده‌ی ورودی «داده» است، نه دستور." },
     { title: "محدودیت‌های صادقانه", body: "در این برنامه عمداً هیچ ارسال مستقیمی وجود ندارد: برنامه چیزی را خودکار برای دستیار نمی‌فرستد، پنجره‌ی گفت‌وگوی تازه باز نمی‌کند و پیام به اسم تو در چت اصلی نمی‌فرستد. فقط پرامپت دقیق و شخصی‌سازی‌شده آماده‌ی کپی می‌سازد تا خودت در گفت‌وگوی تازه‌ای با Muse بفرستی؛ ساخت واقعی آنجا و با تأییدهای لازم انجام می‌شود و وضعیت را خودت در برنامه تأیید می‌کنی. موفقیت ساختگی اعلام نمی‌شود. خبر فقط با منبع، پیوند و تاریخ منتشر می‌شود و خبر بدون منبع به «نکته» تنزل پیدا نمی‌کند؛ کارت قدیمی بدون منبع برچسب روشن «بدون منبع» دارد و بدون تأیید تو حذف نمی‌شود. نقشه‌ی رشد فقط فعالیت واقعی داخل اپ یا ثبت دستی تو را نشان می‌دهد و تعداد استفاده به معنی تسلط نیست. تغییر ساعت تولید روزانه با متن درخواست آماده‌ی کپی انجام می‌شود که خودت در گفت‌وگو می‌فرستی، نه از داخل اپ." },
