@@ -1,24 +1,28 @@
 name: test
+
 on:
-push:
-pull_request:
-workflow_dispatch:
-@hatch/space-sdk is Muse-internal and not published to npm, so public
-CI cannot install dependencies, typecheck, or build (bun install fails
-with a 404 for the SDK). CI therefore runs only zero-dependency checks:
-unit tests over pure modules plus the release guards. Typecheck and
-build run inside Muse, where the SDK is available.
+  push:
+  pull_request:
+  workflow_dispatch:
+
+# @hatch/space-sdk is Muse-internal and not published to npm, so public
+# CI cannot install dependencies, typecheck, or build (bun install fails
+# with a 404 for the SDK). CI therefore runs only zero-dependency checks:
+# unit tests over pure modules plus the release guards. Typecheck and
+# build run inside Muse, where the SDK is available.
 jobs:
-test:
-runs-on: ubuntu-latest
-steps:
-- uses: actions/checkout@v4
-- uses: oven-sh/setup-bun@v2
-with:
-bun-version: 1.3.10
-- name: Unit tests (pure logic, migrations, growth; no install needed)
-run: bun test tests/
-- name: Version and direct-send guard
-run: python3 scripts/check-version.py
-- name: File-size budget report
-run: python3 scripts/check-file-size.py
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.3.10
+      - name: Unit tests (pure logic, migrations, growth; no install needed)
+        run: bun test tests/
+      - name: Version and direct-send guard
+        run: python3 scripts/check-version.py
+      - name: File-size budget ratchet
+        run: python3 scripts/check-file-size.py
+      - name: Egress gate guard
+        run: python3 scripts/check-egress-gate.py
