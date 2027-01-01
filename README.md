@@ -79,6 +79,9 @@ muse-farsi/
 ├── LICENSE            مجوز MIT
 ├── scripts/           ابزارهای بررسی انتشار
 │   └── public-release-check.py
+├── .github/
+│   └── workflows/
+│       └── public-release-check.yml
 └── package.json
 ```
 
