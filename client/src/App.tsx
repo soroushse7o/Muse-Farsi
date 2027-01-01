@@ -21,6 +21,7 @@ type BuildItem = State["builds"][number];
 type TreeNode = State["nodes"][number];
 type QuickNote = State["notes"][number];
 type ModuleItem = State["moduleItems"][number];
+type PersonalSource = State["sources"][number];
 
 const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
 const BRANCHES = ["مهارت‌ها", "ابزارها", "یادگیری‌ها", "هدف‌ها و دستاوردها", "استفاده از دستیار"];
@@ -745,6 +746,214 @@ function SyncPanel({ ctx }: { ctx: Ctx }) {
   );
 }
 
+
+// ---- منابع و همگام‌سازی: اتصال بخش‌های Muse + منابع شخصی ----
+const SOURCE_TYPE_FA: Record<string, string> = {
+  website: "وب‌سایت", rss: "خوراک RSS", topic: "موضوع/کلیدواژه", manual: "دستی",
+};
+
+function ConnectionsPanel({ ctx }: { ctx: Ctx }) {
+  const conn = ctx.s.syncConnections;
+  const [confirmFeedOff, setConfirmFeedOff] = useState(false);
+  const feedCount = ctx.data.cards.filter((c) => c.syncSource === "muse-feed").length;
+  const rows: { id: "feed" | "goals" | "ideas"; label: string; desc: string; count: number }[] = [
+    { id: "feed", label: "Feed Muse", desc: "پست‌های Feed به‌صورت کارت فارسی وارد «پست‌ها و اخبار» می‌شوند.", count: feedCount },
+    { id: "goals", label: "هدف‌های Muse (Goals)", desc: "هدف‌ها و پیشرفت واقعی‌شان وارد «هدف‌ها» و نقشه‌ی رشد می‌شوند.", count: ctx.data.sync.totals.goals },
+    { id: "ideas", label: "ایده‌های Muse (Ideas)", desc: "ایده‌های Muse به فارسی وارد «ایده‌ها» می‌شوند.", count: ctx.data.sync.totals.ideas },
+  ];
+  const setConn = (section: "feed" | "goals" | "ideas", connected: boolean) =>
+    ctx.run(() => api.setSyncConnection({ section, connected }),
+      connected ? "اتصال برقرار شد؛ از همگام‌سازی بعدی ادامه پیدا می‌کند." : "اتصال قطع شد؛ از این به بعد چیزی از این بخش نمی‌آید و موارد قبلی سر جایشان می‌مانند.");
+  return (
+    <div>
+      <h3 className="font-bold mb-1">اتصال بخش‌های Muse</h3>
+      <p className="text-sm leading-7 mb-3" style={{ color: "var(--dim)" }}>
+        هر بخش را می‌توانی جدا قطع یا وصل کنی. قطع‌کردن فقط آمدن موارد تازه را متوقف می‌کند و چیزی را حذف نمی‌کند؛ هر وقت خواستی دوباره وصلش کن.
+        {ctx.data.sync.lastRunAt ? ` آخرین همگام‌سازی: ${jalali(ctx.data.sync.lastRunAt)}.` : ""}
+      </p>
+      <div className="space-y-2">
+        {rows.map((r) => (
+          <div key={r.id} className="rounded-2xl p-3" style={{ background: "var(--surface2)" }}>
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <p className="font-bold text-sm">{r.label}
+                <span className="text-xs font-bold rounded-full px-2 py-0.5 mr-2" style={conn[r.id]
+                  ? { background: "var(--accent)", color: "var(--on-accent)" }
+                  : { background: "#fee2e2", color: "#991b1b" }}>
+                  {conn[r.id] ? "متصل" : "قطع‌شده"}
+                </span>
+              </p>
+              {conn[r.id]
+                ? <Btn danger onClick={() => r.id === "feed" ? setConfirmFeedOff(true) : setConn(r.id, false)}>قطع ارتباط</Btn>
+                : <Btn primary onClick={() => setConn(r.id, true)}>وصل‌کردن دوباره</Btn>}
+            </div>
+            <p className="text-sm leading-7 mt-1" style={{ color: "var(--dim)" }}>{r.desc} الان {num(r.count)} مورد از این بخش در اپ هست.</p>
+            {r.id === "feed" && confirmFeedOff && conn.feed && (
+              <div className="mt-3 rounded-2xl p-3" style={{ background: "var(--surface)", border: "1px solid var(--border)" }}>
+                <p className="text-sm leading-7">
+                  ارتباط با Feed قطع شود؟ از این به بعد پست تازه‌ای از Feed نمی‌آید، ولی {num(feedCount)} کارت فعلی Feed سر جایشان می‌مانند؛
+                  اگر خواستی آن‌ها را هم با دکمه‌ی جدا «حذف کارت‌های آمده از Feed» پاک کن. هر وقت خواستی می‌توانی دوباره وصلش کنی.
+                </p>
+                <div className="flex gap-2 flex-wrap mt-2">
+                  <Btn danger onClick={() => { setConfirmFeedOff(false); setConn("feed", false); }}>بله، ارتباط با Feed قطع شود</Btn>
+                  <Btn onClick={() => setConfirmFeedOff(false)}>لغو</Btn>
+                </div>
+              </div>
+            )}
+            {r.id === "feed" && feedCount > 0 && (
+              <div className="mt-2">
+                <ConfirmBtn label="حذف کارت‌های آمده از Feed" confirmLabel={`بله، هر ${num(feedCount)} کارت Feed حذف شود`}
+                  onConfirm={() => ctx.run(async () => {
+                    const res = await api.deleteSyncedFeedCards({});
+                    ctx.setNotice(`${num(res.deleted)} کارت آمده از Feed حذف شد و همگام‌سازی آن‌ها را برنمی‌گرداند.`);
+                  })}>
+                  حذف کارت‌های آمده از Feed ({num(feedCount)})
+                </ConfirmBtn>
+              </div>
+            )}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function SourcesPanel({ ctx }: { ctx: Ctx }) {
+  const sources = ctx.data.sources;
+  const [editing, setEditing] = useState<PersonalSource | "new" | null>(null);
+  const [manualFor, setManualFor] = useState<PersonalSource | null>(null);
+  const [form, setForm] = useState({ name: "", type: "website" as PersonalSource["type"], url: "", topic: "", category: "", notes: "" });
+  const [manual, setManual] = useState({ title: "", body: "", url: "", publishedAt: "" });
+  const [formError, setFormError] = useState("");
+  const openForm = (src: PersonalSource | "new") => {
+    setEditing(src); setFormError("");
+    setForm(src === "new"
+      ? { name: "", type: "website", url: "", topic: "", category: "", notes: "" }
+      : { name: src.name, type: src.type, url: src.url ?? "", topic: src.topic, category: src.category, notes: src.notes });
+  };
+  const save = async () => {
+    if (!form.name.trim()) { setFormError("نام منبع را بنویس."); return; }
+    if ((form.type === "website" || form.type === "rss") && !/^https?:\/\//.test(form.url.trim())) {
+      setFormError("برای وب‌سایت یا RSS یک پیوند کامل با https:// لازم است."); return;
+    }
+    if (form.type === "topic" && !form.topic.trim()) { setFormError("موضوع یا کلیدواژه را بنویس."); return; }
+    const r = await api.saveSource({
+      id: editing !== "new" && editing ? editing.id : undefined,
+      name: form.name.trim(), type: form.type,
+      url: form.url.trim() || null, topic: form.topic.trim(),
+      category: form.category.trim(), notes: form.notes.trim(),
+    });
+    if (!r.ok) { setFormError(r.error ?? "ذخیره نشد."); return; }
+    setEditing(null);
+    ctx.run(async () => ({}), editing === "new" ? "منبع شخصی اضافه شد." : "منبع شخصی ویرایش شد.");
+  };
+  const saveManual = async () => {
+    if (!manualFor) return;
+    if (!manual.title.trim() || !manual.body.trim()) { setFormError("عنوان و متن کارت دستی لازم است."); return; }
+    const r = await api.addManualCard({
+      sourceId: manualFor.id, title: manual.title.trim(), body: manual.body.trim(),
+      url: manual.url.trim() || null, publishedAt: manual.publishedAt.trim() || null,
+    });
+    if (!r.ok) { setFormError(r.error ?? "کارت اضافه نشد."); return; }
+    setManualFor(null); setManual({ title: "", body: "", url: "", publishedAt: "" }); setFormError("");
+    ctx.run(async () => ({}), "کارت دستی با نشان منبع شخصی اضافه شد.");
+  };
+  return (
+    <div className="mt-6">
+      <h3 className="font-bold mb-1">منابع شخصی من</h3>
+      <p className="text-sm leading-7 mb-3" style={{ color: "var(--dim)" }}>
+        منبع‌های خودت را اضافه کن تا کارت‌های روزانه از آن‌ها هم بیاید: یک وب‌سایت یا خوراک RSS که دنبال می‌کنی،
+        یک موضوع یا کلیدواژه، یا منبع دستی برای کارت‌هایی که خودت اضافه می‌کنی. کارت‌های این منابع نشان «منبع شخصی» دارند
+        و اگر منبعی مطلب تازه‌ای نداشته باشد چیزی برایش ساخته نمی‌شود.
+      </p>
+      {sources.length === 0 && !editing && (
+        <p className="text-sm leading-7 rounded-2xl p-3 mb-3" style={{ background: "var(--surface2)" }}>
+          هنوز منبع شخصی‌ای نداری. مثال: وب‌سایت خبری مورد علاقه‌ات، خوراک RSS یک وبلاگ، موضوع «هوش مصنوعی در پزشکی»،
+          یا منبع دستی «یادداشت‌های خودم» برای کارت‌هایی که خودت می‌نویسی.
+        </p>
+      )}
+      <div className="space-y-2">
+        {sources.map((src) => (
+          <div key={src.id} className="rounded-2xl p-3" style={{ background: "var(--surface2)", opacity: src.active ? 1 : 0.65 }}>
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <p className="font-bold text-sm">{src.name}
+                <span className="text-xs rounded-full px-2 py-0.5 mr-2" style={{ background: "var(--surface)", border: "1px solid var(--border)" }}>{SOURCE_TYPE_FA[src.type]}</span>
+                <span className="text-xs font-bold rounded-full px-2 py-0.5 mr-1" style={src.active
+                  ? { background: "var(--accent)", color: "var(--on-accent)" }
+                  : { background: "var(--surface)", color: "var(--dim)", border: "1px solid var(--border)" }}>
+                  {src.active ? "فعال" : "غیرفعال"}
+                </span>
+              </p>
+            </div>
+            <p className="text-sm leading-7 mt-1 break-all" style={{ color: "var(--dim)" }}>
+              {src.url && <span dir="ltr" className="ltr">{src.url}</span>}
+              {src.topic && <> · موضوع: {src.topic}</>}
+              {src.category && <> · دسته: {src.category}</>}
+              {src.notes && <> · {src.notes}</>}
+            </p>
+            <div className="flex gap-2 flex-wrap mt-2">
+              <Btn onClick={() => ctx.run(() => api.toggleSource({ id: src.id, active: !src.active }), src.active ? "منبع غیرفعال شد؛ کارت تازه‌ای از آن نمی‌آید." : "منبع فعال شد.")}>
+                {src.active ? "غیرفعال‌کردن" : "فعال‌کردن"}
+              </Btn>
+              <Btn onClick={() => openForm(src)}>ویرایش</Btn>
+              <Btn onClick={() => { setManualFor(src); setFormError(""); }}>افزودن کارت دستی</Btn>
+              <ConfirmBtn label={`حذف منبع ${src.name}`} confirmLabel="بله، منبع حذف شود"
+                onConfirm={() => ctx.run(() => api.deleteSource({ id: src.id }), "منبع حذف شد؛ کارت‌های قبلی‌اش با نشان منبع شخصی می‌مانند.")}>
+                حذف منبع
+              </ConfirmBtn>
+            </div>
+            {manualFor?.id === src.id && (
+              <div className="mt-3 rounded-2xl p-3" style={{ background: "var(--surface)", border: "1px solid var(--border)" }}>
+                <p className="font-bold text-sm mb-2">کارت دستی از «{src.name}»</p>
+                <Field label="عنوان کارت"><input {...FIELDS.addManualCard.title} aria-label="عنوان کارت دستی" value={manual.title} onChange={(e) => setManual({ ...manual, title: e.target.value })} /></Field>
+                <Field label="متن کارت"><textarea {...FIELDS.addManualCard.body} aria-label="متن کارت دستی" rows={3} value={manual.body} onChange={(e) => setManual({ ...manual, body: e.target.value })} /></Field>
+                <Field label="پیوند (اختیاری)"><input {...FIELDS.addManualCard.url} aria-label="پیوند کارت دستی" dir="ltr" className="ltr" placeholder="https://…" value={manual.url} onChange={(e) => setManual({ ...manual, url: e.target.value })} /></Field>
+                <Field label="تاریخ انتشار (اختیاری)"><input {...FIELDS.addManualCard.publishedAt} aria-label="تاریخ انتشار کارت دستی" value={manual.publishedAt} onChange={(e) => setManual({ ...manual, publishedAt: e.target.value })} placeholder="مثلاً ۱۴۰۵/۱۰/۱۱" /></Field>
+                {formError && <p role="alert" className="text-sm mb-2" style={{ color: "#dc2626" }}>{formError}</p>}
+                <div className="flex gap-2 flex-wrap">
+                  <Btn primary onClick={saveManual}>افزودن کارت</Btn>
+                  <Btn onClick={() => setManualFor(null)}>لغو</Btn>
+                </div>
+              </div>
+            )}
+          </div>
+        ))}
+      </div>
+      {editing ? (
+        <div className="mt-3 rounded-2xl p-4" style={{ background: "var(--surface2)" }}>
+          <p className="font-bold mb-3">{editing === "new" ? "منبع شخصی تازه" : `ویرایش «${editing.name}»`}</p>
+          <Field label="نام منبع"><input {...FIELDS.saveSource.name} aria-label="نام منبع" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} placeholder="مثلاً: وبلاگ فناوری مورد علاقه‌ام" /></Field>
+          <Field label="نوع منبع">
+            <div className="flex gap-2 flex-wrap">
+              {(Object.keys(SOURCE_TYPE_FA) as PersonalSource["type"][]).map((t) => (
+                <Chip key={t} active={form.type === t} onClick={() => setForm({ ...form, type: t })}>{SOURCE_TYPE_FA[t]}</Chip>
+              ))}
+            </div>
+          </Field>
+          {(form.type === "website" || form.type === "rss") && (
+            <Field label={form.type === "rss" ? "پیوند خوراک RSS" : "پیوند وب‌سایت"}>
+              <input {...FIELDS.saveSource.url} aria-label="پیوند منبع" dir="ltr" className="ltr" placeholder="https://example.com" value={form.url} onChange={(e) => setForm({ ...form, url: e.target.value })} />
+            </Field>
+          )}
+          {form.type !== "manual" && (
+            <Field label={form.type === "topic" ? "موضوع یا کلیدواژه" : "موضوع/کلیدواژه داخل این منبع (اختیاری)"}>
+              <input {...FIELDS.saveSource.topic} aria-label="موضوع منبع" value={form.topic} onChange={(e) => setForm({ ...form, topic: e.target.value })} placeholder="مثلاً: هوش مصنوعی در پزشکی" />
+            </Field>
+          )}
+          <Field label="دسته (اختیاری)"><input {...FIELDS.saveSource.category} aria-label="دسته منبع" value={form.category} onChange={(e) => setForm({ ...form, category: e.target.value })} placeholder="مثلاً: فناوری" /></Field>
+          <Field label="یادداشت (اختیاری)"><input {...FIELDS.saveSource.notes} aria-label="یادداشت منبع" value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} /></Field>
+          {formError && <p role="alert" className="text-sm mb-2" style={{ color: "#dc2626" }}>{formError}</p>}
+          <div className="flex gap-2 flex-wrap">
+            <Btn primary onClick={save}>{editing === "new" ? "افزودن منبع" : "ذخیره‌ی ویرایش"}</Btn>
+            <Btn onClick={() => setEditing(null)}>لغو</Btn>
+          </div>
+        </div>
+      ) : (
+        <div className="mt-3"><Btn primary onClick={() => openForm("new")}><Plus size={17} /> افزودن منبع شخصی</Btn></div>
+      )}
+    </div>
+  );
+}
+
 // ---- به‌روزرسانی درجا (update check + in-place update prompt) ----
 // The banner exists ONLY when a real check found a strictly newer version
 // in the repository (updateAvailable === true) and the user has not
@@ -944,6 +1153,11 @@ function Feed({ ctx }: { ctx: Ctx }) {
                 color: c.kind === "خبر" ? "#92400e" : c.kind === "پیشنهاد" ? "var(--on-accent2)" : "var(--text)",
               }}>{c.kind}</span>
               <SyncBadge source={c.syncSource} />
+              {c.personalSourceName && (
+                <span className="text-xs font-bold rounded-full px-2.5 py-1" style={{ background: "var(--accent2)", color: "var(--on-accent2)" }}>
+                  منبع شخصی: {c.personalSourceName}
+                </span>
+              )}
               <span className="text-xs" style={{ color: "var(--dim)" }}>{c.topic} · {jalaliShort(c.createdAt)}</span>
               {!c.sourceUrl && claimLike(c) && <span className="text-xs font-bold rounded-full px-2.5 py-1" style={{ background: "#fee2e2", color: "#991b1b" }}>ادعای خبری تأییدنشده</span>}
             </div>
@@ -2623,7 +2837,7 @@ function SettingsView({ ctx }: { ctx: Ctx }) {
       }).length;
       setImportPreview({
         json: text,
-        counts: `نسخه‌ی اپ: ${String(parsed.appVersion ?? "نامشخص")} · نسخه‌ی داده: ${String(parsed.dataVersion)} · کارت‌ها: ${count("cards")} · یادداشت‌های سریع: ${count("notes")} · ایده‌ها: ${count("ideas")} · هدف‌ها: ${count("goals")} · پرامپت‌ها: ${count("builds")} · سابقه‌ی ابزارها: ${count("moduleItems")} · فلش‌کارت‌ها: ${count("flashcards")} · گره‌های نقشه‌ی رشد: ${count("nodes")} · رویدادها: ${count("events")} · آموخته‌ها: ${count("learnings")} · سابقه‌ی همگام‌سازی: ${count("syncLogs")}${badLinks ? ` · هشدار: ${badLinks} کارت با پیوند نامعتبر یا خبر بدون منبع هنگام ورود رد می‌شود` : ""}`,
+        counts: `نسخه‌ی اپ: ${String(parsed.appVersion ?? "نامشخص")} · نسخه‌ی داده: ${String(parsed.dataVersion)} · کارت‌ها: ${count("cards")} · یادداشت‌های سریع: ${count("notes")} · ایده‌ها: ${count("ideas")} · هدف‌ها: ${count("goals")} · پرامپت‌ها: ${count("builds")} · سابقه‌ی ابزارها: ${count("moduleItems")} · فلش‌کارت‌ها: ${count("flashcards")} · گره‌های نقشه‌ی رشد: ${count("nodes")} · رویدادها: ${count("events")} · آموخته‌ها: ${count("learnings")} · سابقه‌ی همگام‌سازی: ${count("syncLogs")} · منابع شخصی: ${count("sources")}${badLinks ? ` · هشدار: ${badLinks} کارت با پیوند نامعتبر یا خبر بدون منبع هنگام ورود رد می‌شود` : ""}`,
       });
     } catch { ctx.setNotice("این فایل داده معتبر نیست."); }
   };
@@ -2746,8 +2960,12 @@ function SettingsView({ ctx }: { ctx: Ctx }) {
       </details>
 
       <details open className="rounded-3xl p-5" style={{ background: "var(--surface)", border: "1px solid var(--border)" }}>
-        <summary className="font-bold cursor-pointer py-1">همگام‌سازی با Muse</summary>
-        <div className="mt-3"><SyncPanel ctx={ctx} /></div>
+        <summary className="font-bold cursor-pointer py-1">منابع و همگام‌سازی</summary>
+        <div className="mt-3">
+          <ConnectionsPanel ctx={ctx} />
+          <SourcesPanel ctx={ctx} />
+          <div className="mt-6"><h3 className="font-bold mb-2">وضعیت همگام‌سازی با Muse</h3><SyncPanel ctx={ctx} /></div>
+        </div>
       </details>
 
       <details className="rounded-3xl p-5" style={{ background: "var(--surface)", border: "1px solid var(--border)" }}>
@@ -2892,6 +3110,7 @@ function Help({ ctx }: { ctx: Ctx }) {
     { title: "ابزارهای آماده و شخصی‌سازی؛ فقط مسیر دستی کپی", body: "«ابزارها» و «شخصی‌سازی» هر دو یک مسیر واحد و فقط دستی دارند: هدف، زمینه، ورودی‌ها، خروجی، محدودیت‌ها و سطح دسترسی را ساده وارد می‌کنی؛ پرامپت کامل، دقیق و شخصی‌سازی‌شده آماده‌ی کپی می‌شود، ویرایشت ذخیره می‌شود و همان متن ویرایش‌شده کپی می‌شود. هیچ ارسال مستقیمی در برنامه نیست و هیچ‌چیز خودکار برای دستیار فرستاده نمی‌شود؛ خودت گفت‌وگوی تازه‌ای با Muse باز می‌کنی، متن را می‌چسبانی و می‌فرستی تا مهارت، ابزار، نقش دستیار فرعی، زمان‌بندی یا اتصال با تأییدهای لازم ساخته شود. وضعیت‌ها فقط با تأیید تو جلو می‌روند: «پرامپت آماده»، «کپی‌شده»، «فرستاده‌شده/در انتظار ساخت» و «ساخته‌شده/ناموفق» با برچسب «تأیید دستی من»؛ گره‌ی نقشه‌ی رشد بعد از تأیید ساخته‌شدن ثبت می‌شود. دستیار فرعی ذاتاً موقت و برای یک وظیفه است؛ نسخه‌ی ماندگارش تعریف نقش/مهارت ذخیره‌شده‌ای است که هر بار از روی آن ساخته می‌شود و هنگام ساخت، یک وظیفه‌ی آزمایشی بی‌خطر هم با آن اجرا می‌شود. سابقه‌ی قبلی ابزارها پاک نشده و برای استفاده‌ی دوباره می‌ماند. طراح ابزار وب بر پایه‌ی WebMCP است که هنوز پیش‌نویس استاندارد و در مرحله‌ی آزمایش مرورگرهاست. پیامد روان‌درمانی و ساتوری بدون تشخیص‌اند و جای درمانگر یا مشاوره‌ی حرفه‌ای را نمی‌گیرند. ارسال، انتشار، خرید، حذف و فعال‌کردن زمان‌بندی یا اتصال همیشه تأیید جداگانه‌ی تو را می‌خواهد." },
     { title: "یادداشت سریع", body: "دکمه‌ی برجسته‌ی «+ یادداشت سریع» وسط ناوبری پایین در همه‌ی صفحه‌ها هست. ایده‌ی خام یا هر چیزی را همان لحظه بنویس و ذخیره کن؛ یادداشت در پنل صفحه‌ی اصلی و در بخش ایده‌ها دیده می‌شود. می‌توانی سنجاقش کنی، ویرایش یا حذفش کنی و با یک لمس به ایده یا هدف تبدیلش کنی. یادداشت‌ها در خروجی داده هم هستند." },
     { title: "همگام‌سازی خودکار با Muse", body: "هدف‌های بخش Goals، پست‌های Feed و ایده‌های Ideas در Muse به‌صورت خودکار و زمان‌بندی‌شده توسط دستیار خودت خوانده، به فارسی ترجمه و در همین اپ ثبت می‌شوند و نشان «از Muse» دارند؛ پیشرفت واقعی هدف‌ها هم برگ نقشه‌ی رشد می‌شود. خود برنامه به بخش‌های داخلی Muse دسترسی مستقیم ندارد، برای همین دکمه‌ی همگام‌سازی داخل اپ نیست؛ وضعیت و زمان آخرین اجرا در «تنظیمات» و «گزارش» دیده می‌شود و از همان‌جا می‌توانی متن درخواست اجرای دستی را کپی کنی و در گفت‌وگو بفرستی. همگام‌سازی تکراری نمی‌سازد، واکنش‌ها و قدم‌های تیک‌خورده و یادداشت‌هایت را حفظ می‌کند و حذف را خودکار منتقل نمی‌کند. هر کاربر فقط بخش‌های Muse خودش را با اجازه‌ی خودش همگام می‌کند و داده‌ای بین کاربران جابه‌جا نمی‌شود." },
+    { title: "منابع و همگام‌سازی؛ قطع Feed و منابع شخصی", body: "در تنظیمات، بخش «منابع و همگام‌سازی» اتصال هر بخش Muse را جدا کنترل می‌کنی: Feed، هدف‌ها و ایده‌ها. قطع‌کردن Feed یعنی از آن به بعد پست تازه‌ای از Feed نمی‌آید؛ کارت‌های فعلی سر جایشان می‌مانند و اگر خواستی با دکمه‌ی جدا «حذف کارت‌های آمده از Feed» پاکشان می‌کنی و همگام‌سازی آن‌ها را برنمی‌گرداند. هر وقت خواستی دوباره وصلش کن. در همان بخش «منابع شخصی من» را هم مدیریت می‌کنی: وب‌سایت، خوراک RSS، موضوع/کلیدواژه یا منبع دستی اضافه، ویرایش، فعال/غیرفعال یا حذف می‌کنی. کارت‌های روزانه از منابع فعالت هم می‌آیند و نشان «منبع شخصی» دارند؛ اگر منبعی مطلب تازه‌ای نداشته باشد چیزی برایش ساخته نمی‌شود و خبر فقط با منبع، پیوند و تاریخ می‌آید. از هر منبع می‌توانی کارت دستی هم اضافه کنی." },
     { title: "بررسی به‌روزرسانی و به‌روزرسانی درجا", body: "در تنظیمات، بخش «به‌روزرسانی» نسخه‌ی فعلی برنامه را با نسخه‌ی مخزن گیت‌هاب مقایسه می‌کند: دکمه‌ی «بررسی به‌روزرسانی» واقعاً مخزن را می‌خواند و همگام‌ساز روزانه‌ی Muse هم می‌تواند نتیجه‌ی بررسی‌اش را ثبت کند. اعلان به‌روزرسانی فقط وقتی دیده می‌شود که نسخه‌ی تازه‌تری واقعاً در مخزن باشد؛ اگر برنامه به‌روز باشد، بررسی انجام نشده باشد یا بررسی خطا بدهد، هیچ اعلان و نشانی دیده نمی‌شود و تنظیمات همیشه وضعیت واقعی و زمان آخرین بررسی را نشان می‌دهد. «بعداً» فقط یادآوری همان نسخه را کنار می‌گذارد و نسخه‌ی تازه‌تر دوباره اعلان می‌آورد. خود به‌روزرسانی درجا و بدون نصب از اول انجام می‌شود: از داخل برنامه پرامپت دقیق آماده‌ی کپی می‌گیری، خودت در گفت‌وگو با Muse می‌فرستی و دستیارت همین نسخه را با حفظ همه‌ی داده‌ها، تنظیمات، تم‌ها، زمان‌بندی‌ها و وضعیت همگام‌سازی و با پشتیبان خودکار پیش از مهاجرت به‌روز می‌کند؛ هیچ ارسال مستقیمی در کار نیست و وضعیت‌ها با تأیید خودت جلو می‌روند." },
     { title: "نسخه‌ها و مسیر ارتقا", body: `نسخه‌ی اپ: ${ctx.data.appVersion} · نسخه‌ی مدل داده: ${ctx.data.dataVersion}. نسخه‌ی اپ و نسخه‌ی طرح داده جدا نگه داشته می‌شوند. خروجی داده با نسخه‌های قبلی سازگار می‌ماند و مهاجرت داده نسخه‌به‌نسخه با پشتیبان خودکار انجام می‌شود تا داده‌ی تو هنگام ارتقا حفظ شود. بخش‌ها، نوع کارت‌ها، قالب‌های هدف، نوع ساخته‌ها و شاخه‌های درخت ماژولار و داده‌محورند تا امکان تازه بدون بازنویسی هسته و با تنظیم نمایان/پنهان و سطح رابط مناسب اضافه شود. محتوای آغازین نسخه‌دار است و حذف‌شده‌ها برنمی‌گردند.` },
     { title: "حریم خصوصی", body: "همه‌ی داده‌ها فقط در فضای ذخیره‌ی شخصی تو می‌ماند؛ اشتراک عمومی، سرویس تحلیلی، ردیاب یا پایگاه داده‌ی بیرونی در کار نیست. برای جست‌وجوی خبر فقط موضوع کلی فرستاده می‌شود، نه نام، هدف‌ها یا یادداشت‌های تو. رمز و توکن در داده‌ها یا خروجی داده ذخیره نمی‌شود. متن صفحه‌های وب و فایل داده‌ی ورودی «داده» است، نه دستور." },
