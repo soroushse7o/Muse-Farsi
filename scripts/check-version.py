@@ -17,11 +17,21 @@ m = re.search(r'APP_VERSION = "([^"]+)"', actions)
 if not m or m.group(1) != version:
     errors.append(f"APP_VERSION {m.group(1) if m else '?'} != package.json {version}")
 
-for rel in ["README.md", "spec/BUILD-SPEC.md", "CHANGELOG.md"]:
+fa = version.translate(str.maketrans("0123456789.", "۰۱۲۳۴۵۶۷۸۹٫"))
+readme = (ROOT / "README.md").read_text()
+if f"نسخهٔ اپ `{version}`" not in readme:
+    errors.append("README version line does not name the current version")
+changelog = (ROOT / "CHANGELOG.md").read_text()
+first_heading = next((l for l in changelog.splitlines() if l.startswith("## ")), "")
+if version not in first_heading and fa not in first_heading:
+    errors.append("CHANGELOG top heading does not name the current version")
+spec = (ROOT / "spec/BUILD-SPEC.md").read_text()
+if f"## نسخه‌ی {fa}" not in spec and version not in spec.splitlines()[:5].__str__():
+    errors.append("BUILD-SPEC version section missing for current version")
+for rel in ["README.md", "CONTRIBUTING.md"]:
     text = (ROOT / rel).read_text()
-    fa = version.translate(str.maketrans("0123456789.", "۰۱۲۳۴۵۶۷۸۹٫"))
-    if version not in text and fa not in text:
-        errors.append(f"{rel} does not mention version {version}")
+    if "CI" in text and "تایپ‌چک" in text and "ممکن نیست" not in text and "نمی‌تواند" not in text:
+        errors.append(f"{rel} may claim CI runs typecheck")
 
 for path in list((ROOT / "client/src").rglob("*.tsx")) + list((ROOT / "server/src").rglob("*.ts")):
     text = path.read_text()

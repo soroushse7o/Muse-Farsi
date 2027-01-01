@@ -49,3 +49,14 @@ export function branchEvidence(
     recent: mine.some((l) => nowMs - l.lastActivityAt < 14 * 864e5),
   };
 }
+
+// List/report path: separate entry point over the same single computation,
+// so the equality test compares two genuinely different call paths.
+export function reportStage(
+  branch: string,
+  leaves: { branch: string; usageCount: number; lastActivityAt: number }[],
+  totals: { completedGoalSteps: number; flashcardReviews: number; selfAssessments: number },
+  nowMs: number,
+): string {
+  return branchScore(branchEvidence(branch, leaves, totals, nowMs)).stage;
+}

@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
-  branchScore, compareSemver, disconnectedSections, generationCapped,
+  compareSemver, disconnectedSections, generationCapped,
   reviewSchedule, shouldAutoArchive, syncDecision, UNREAD_CAP,
 } from "../server/src/logic";
 
@@ -86,7 +86,7 @@ describe("evidence-based growth stage", () => {
 
 import { migrateCardFields, migrateGoalFields, migrateSettingsFields } from "../server/src/logic";
 import { settleCardBudget, unreadCount } from "../server/src/egress";
-import { branchEvidence, branchScore } from "../client/src/growth";
+import { branchEvidence, branchScore, reportStage } from "../client/src/growth";
 
 describe("migration fixtures models 5/6/7 -> current (J1)", () => {
   const card5 = { id: "c1", title: "کارت", body: "متن", liked: true };
@@ -149,11 +149,23 @@ describe("single growth computation map == list (H3)", () => {
     const totals = { completedGoalSteps: 4, flashcardReviews: 25, selfAssessments: 1 };
     for (const branch of ["یادگیری‌ها", "هدف‌ها و دستاوردها", "مهارت‌ها"]) {
       const mapStage = branchScore(branchEvidence(branch, leaves, totals, Date.now())).stage;
-      const listStage = branchScore(branchEvidence(branch, leaves, totals, Date.now())).stage;
+      const listStage = reportStage(branch, leaves, totals, Date.now());
       expect(mapStage).toBe(listStage);
     }
     // Reviews count only for the learning branch.
     const goals = branchEvidence("هدف‌ها و دستاوردها", leaves, totals, Date.now());
     expect(goals.reviews).toBe(0); expect(goals.completedSteps).toBe(4);
+  });
+});
+
+describe("egress gate + held expiry (K1/M2)", () => {
+  test("held card older than 14 days auto-archives on settle", () => {
+    const now = 100 * 864e5;
+    const changed = settleCardBudget([{
+      id: "h", readAt: null, archivedAt: null, heldAt: now - 15 * 864e5,
+      hidden: false, saved: false, createdAt: now - 20 * 864e5,
+    }], now);
+    expect(changed[0]?.archivedAt).toBe(now);
+    expect(changed[0]?.heldAt).toBeNull();
   });
 });

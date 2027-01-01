@@ -80,27 +80,6 @@ export function reviewSchedule(
 
 // Evidence-based growth stage: leaves alone never make a branch «پربار»;
 // completed steps, flashcard reviews, self-assessment and recency count.
-export function branchScore(evidence: {
-  leaves: number;
-  completedSteps: number;
-  reviews: number;
-  selfAssessed: number;
-  recentActivity: boolean;
-}): { score: number; stage: "جوانه" | "در حال رشد" | "پربار"; reasons: string[] } {
-  const reasons: string[] = [];
-  let score = 0;
-  score += Math.min(evidence.leaves, 8);
-  if (evidence.leaves) reasons.push(`${evidence.leaves} برگ واقعی`);
-  score += Math.min(evidence.completedSteps * 2, 10);
-  if (evidence.completedSteps) reasons.push(`${evidence.completedSteps} قدم هدف انجام‌شده`);
-  score += Math.min(Math.floor(evidence.reviews / 5), 6);
-  if (evidence.reviews) reasons.push(`${evidence.reviews} مرور فلش‌کارت`);
-  score += Math.min(evidence.selfAssessed * 2, 4);
-  if (evidence.selfAssessed) reasons.push("خودارزیابی ثبت‌شده");
-  if (evidence.recentActivity) { score += 2; reasons.push("فعالیت تازه"); }
-  const stage = score >= 16 ? "پربار" : score >= 6 ? "در حال رشد" : "جوانه";
-  return { score, stage, reasons };
-}
 
 // Stepwise data-model migration transforms (pure, fixture-tested):
 // each step only fills new fields with defaults and never drops records

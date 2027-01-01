@@ -54,6 +54,11 @@ export function unreadCount(cards: BudgetCard[]): number {
 export function settleCardBudget<T extends BudgetCard>(cards: T[], nowMs: number): T[] {
   const changed: T[] = [];
   const settled = cards.map((c) => {
+    if (c.heldAt && !c.archivedAt && nowMs - c.heldAt > 14 * 864e5) {
+      const next = { ...c, heldAt: null, archivedAt: nowMs };
+      changed.push(next);
+      return next;
+    }
     if (shouldAutoArchive(c, nowMs)) {
       const next = { ...c, archivedAt: nowMs };
       changed.push(next);
@@ -74,4 +79,38 @@ export function settleCardBudget<T extends BudgetCard>(cards: T[], nowMs: number
     }
   }
   return changed;
+}
+
+// ---- Single egress gate (roadmap3 K1) ----
+// Every web search, inference call and external fetch MUST go through
+// egressGate. It checks the no-egress switch, logs before the call and
+// the outcome after, and never stores exact search text (callers pass a
+// category/destination summary only). The guard script fails the build
+// if a direct call appears outside this module's callers list.
+export class EgressBlocked extends Error {
+  constructor() { super("حالت «بدون خروج داده» روشن است و هیچ داده‌ای به بیرون فرستاده نشد."); }
+}
+
+export async function egressGate<T>(
+  store: Store,
+  opts: {
+    noEgress: boolean;
+    kind: EgressEntry["kind"];
+    dest: string;
+    summary: string;
+    manualException?: boolean; // explicit user-confirmed manual action
+  },
+  fn: () => Promise<T>,
+): Promise<T> {
+  if (opts.noEgress && !opts.manualException) throw new EgressBlocked();
+  await logEgress(store, opts.kind, opts.dest,
+    opts.manualException && opts.noEgress ? `${opts.summary} (استثنای دستی با تأیید کاربر)` : opts.summary);
+  try {
+    const result = await fn();
+    await logEgress(store, opts.kind, opts.dest, `${opts.summary} — انجام شد`);
+    return result;
+  } catch (e) {
+    await logEgress(store, opts.kind, opts.dest, `${opts.summary} — ناموفق`);
+    throw e;
+  }
 }

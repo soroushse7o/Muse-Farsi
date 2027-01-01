@@ -3,14 +3,14 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { SafeAreaTopScrim, bytesToBase64 } from "@hatch/space-sdk/client";
 import {
   Archive, ArrowDown, ArrowUp, BarChart3, BookOpen, Bookmark, Bot, Brain, CalendarDays, CalendarRange, Check, Copy, Download, EyeOff, FileText, Flower2, Focus, Gift, Globe, GraduationCap, Heart, HeartPulse, HelpCircle, Layers, Leaf, Lightbulb, ListOrdered, Map as MapIcon, Megaphone, MessageSquare, Network, Newspaper, Pencil,
-  Pin, Plus, RefreshCw, Repeat, Rocket, Scale, Search, Settings as SettingsIcon, Sparkles, Sprout, StickyNote, Target, Timer, Trophy,
+  Pin, LayoutGrid, Plus, RefreshCw, Repeat, Rocket, Scale, Search, Settings as SettingsIcon, Sparkles, Sprout, StickyNote, Target, Timer, Trophy,
   Trash2, Upload, Wand2, Wrench, X
 } from "lucide-react";
 import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
 import type { Actions } from "../../server/src/actions";
 import { api, type ApiResponse } from "./api";
 import { Btn, Chip, Modal, Field, Empty, num, jalali, jalaliShort, jalaliToIso, currentJalaliYear, JALALI_MONTHS, setNumerals, jalCal } from "./ui";
-import { branchScore, branchEvidence } from "./growth";
+import { branchScore, branchEvidence, reportStage } from "./growth";
 import { PrivacyDashboard } from "./privacy";
 
 const FIELDS = actionFields<typeof Actions>();
@@ -191,7 +191,7 @@ export function App() {
               ? [
                   all.find((x) => x.id === "feed"), all.find((x) => x.id === "goals"),
                   all.find((x) => x.id === "status"),
-                  { id: "__more", label: "بیشتر", icon: Plus },
+                  { id: "__more", label: "بیشتر", icon: LayoutGrid },
                 ].filter((x): x is (typeof all)[number] => !!x)
               : all;
             const right = s.uiLevel === "simple" ? entries.slice(0, 2) : entries.slice(0, 3);
@@ -238,8 +238,10 @@ export function App() {
       {moreOpen && (
         <Modal title="بیشتر" onClose={() => setMoreOpen(false)}>
           <div className="space-y-2">
-            {[["ideas", "ایده‌ها"], ["tools", "شخصی‌سازی"], ["modules", "ابزارها"]].map(([id, label]) => (
-              <Btn key={id} className="w-full" onClick={() => { setMoreOpen(false); goSection(id ?? "feed"); }}>{label}</Btn>
+            {[["ideas", "ایده‌ها", "فکرها و ایده‌هایت را پرورش بده"], ["tools", "شخصی‌سازی", "پرامپت ابزار اختصاصی خودت را بساز"], ["modules", "ابزارها", "۲۳ ابزار آماده برای شروع سریع"]].map(([id, label, desc]) => (
+              <Btn key={id} className="w-full" onClick={() => { setMoreOpen(false); goSection(id ?? "feed"); }}>
+                <span className="text-right"><b>{label}</b><span className="block text-xs font-normal" style={{ color: "var(--dim)" }}>{desc}</span></span>
+              </Btn>
             ))}
           </div>
         </Modal>
@@ -524,17 +526,20 @@ const QUESTIONS = [
 ];
 
 function FlashcardReview({ ctx, onClose, deck }: { ctx: Ctx; onClose: () => void; deck?: string }) {
-  const due = ctx.data.flashcards.filter((c) => c.dueAt <= Date.now() && (!deck || c.deck === deck));
-  const [idx, setIdx] = useState(0);
+  const allDue = ctx.data.flashcards.filter((c) => c.dueAt <= Date.now() && (!deck || c.deck === deck));
+  const [queue, setQueue] = useState<string[]>(() => allDue.slice(0, 20).map((c) => c.id));
+  const [continued, setContinued] = useState(false);
   const [shown, setShown] = useState(false);
   const [doneCount, setDoneCount] = useState(0);
-  const card = due[idx];
+  const [lastGrade, setLastGrade] = useState<{ id: string; snapshot: State["flashcards"][number] } | null>(null);
+  const card = ctx.data.flashcards.find((c) => c.id === queue[0]);
   const grade = async (g: "again" | "hard" | "good" | "easy") => {
     if (!card) return;
+    setLastGrade({ id: card.id, snapshot: card });
     await api.reviewFlashcard({ id: card.id, grade: g });
     setDoneCount(doneCount + 1);
     setShown(false);
-    setIdx(idx + 1);
+    setQueue(g === "again" ? [...queue.slice(1), card.id] : queue.slice(1));
     ctx.run(async () => ({}));
   };
   return (
@@ -543,11 +548,13 @@ function FlashcardReview({ ctx, onClose, deck }: { ctx: Ctx; onClose: () => void
         <div className="text-center py-6">
           <p className="font-bold mb-2">{doneCount ? `${num(doneCount)} کارت مرور شد؛ آفرین!` : "کارتی برای مرور نیست."}</p>
           <p className="text-sm mb-4" style={{ color: "var(--dim)" }}>موعد کارت‌های بعدی خودکار جلو می‌رود؛ دوباره لازم نیست چیزی را دستی تنظیم کنی.</p>
-          <Btn primary onClick={onClose}>تمام</Btn>
+          {allDue.length > 20 && !continued && doneCount >= 20 ? (
+            <Btn primary onClick={() => { setContinued(true); setQueue(allDue.slice(20).map((c) => c.id)); }}>ادامه بده ({num(allDue.length - 20)} کارت دیگر)</Btn>
+          ) : <Btn primary onClick={onClose}>تمام</Btn>}
         </div>
       ) : (
         <div>
-          <p className="text-xs mb-2" style={{ color: "var(--dim)" }}>دسته: {card.deck} · کارت {num(idx + 1)} از {num(due.length)}</p>
+          <p className="text-xs mb-2" style={{ color: "var(--dim)" }}>دسته: {card.deck} · {num(queue.length)} کارت در این نشست{allDue.length > 20 && !continued ? ` از ${num(allDue.length)} سررسیده` : ""}</p>
           <div className="rounded-3xl p-5 mb-4 text-center" style={{ background: "var(--surface2)" }}>
             <p className="text-lg font-bold leading-8">{card.front}</p>
             {shown && <p className="mt-4 pt-4 leading-8" style={{ borderTop: "1px solid var(--border)" }}>{card.back}</p>}
@@ -558,12 +565,13 @@ function FlashcardReview({ ctx, onClose, deck }: { ctx: Ctx; onClose: () => void
             <div>
               <p className="text-sm font-bold mb-2">چقدر یادت بود؟</p>
               <div className="grid grid-cols-4 gap-2">
-                <Btn danger onClick={() => grade("again")}>دوباره</Btn>
-                <Btn onClick={() => grade("hard")}>سخت</Btn>
-                <Btn primary onClick={() => grade("good")}>خوب</Btn>
-                <Btn onClick={() => grade("easy")}>آسان</Btn>
+                <Btn danger onClick={() => grade("again")}>دوباره<br /><span className="text-[11px]">چند دقیقه</span></Btn>
+                <Btn onClick={() => grade("hard")}>سخت<br /><span className="text-[11px]">۱ روز</span></Btn>
+                <Btn primary onClick={() => grade("good")}>خوب<br /><span className="text-[11px]">{num(Math.max(1, Math.round(card.stability * 2) || 2))} روز</span></Btn>
+                <Btn onClick={() => grade("easy")}>آسان<br /><span className="text-[11px]">{num(Math.max(3, Math.round(card.stability * 3) || 4))} روز</span></Btn>
               </div>
-              <p className="text-xs mt-2" style={{ color: "var(--dim)" }}>«دوباره» یعنی چند دقیقه‌ی دیگر، «آسان» یعنی چند روز دیگر دوباره می‌بینی‌اش.</p>
+              <p className="text-xs mt-2" style={{ color: "var(--dim)" }}>فاصله‌ی زیر هر درجه از برنامه‌ی مرور سرور می‌آید؛ «دوباره» در همین نشست برمی‌گردد.</p>
+              {lastGrade && <Btn className="mt-2" onClick={async () => { await api.restoreFlashcard({ card: lastGrade.snapshot }); setQueue([lastGrade.id, ...queue]); setLastGrade(null); ctx.run(async () => ({})); }}>لغو درجه‌ی قبلی</Btn>}
             </div>
           )}
         </div>
@@ -582,7 +590,7 @@ function StatusLine({ ctx }: { ctx: Ctx }) {
   }
   if (ctx.data.sync.lastError) exceptions.push("آخرین همگام‌سازی خطا داشت");
   if (ctx.data.update.error) exceptions.push("بررسی به‌روزرسانی خطا داد");
-  const unread = ctx.data.cards.filter((c) => !c.readAt && !c.archivedAt && !c.hidden).length;
+  const unread = ctx.data.cards.filter((c) => !c.readAt && !c.archivedAt && !c.hidden && !c.heldAt).length;
   if (unread >= 9) exceptions.push("کارت خوانده‌نشده به سقف رسیده؛ تولید تازه متوقف است");
   return (
     <p role="status" className="text-sm rounded-2xl px-3 py-2 mb-4" style={{ background: "var(--surface2)", color: exceptions.length ? "var(--text)" : "var(--dim)" }}>
@@ -691,16 +699,35 @@ function TodayCard({ ctx }: { ctx: Ctx }) {
           </span>
         </div>
       )}
-      {activeGoals.length > 1 && (
-        <div className="mt-3">
-          <label className="text-xs font-bold" htmlFor="weekly-goal">هدف این هفته</label>
-          <select id="weekly-goal" aria-label="هدف این هفته" className="mt-1" value={ctx.s.weeklyGoalId ?? ""}
-            onChange={(e) => ctx.run(() => api.saveSettings({ settings: { ...ctx.s, weeklyGoalId: e.target.value || null } }), "هدف این هفته انتخاب شد.")}>
-            <option value="">خودکار: نزدیک‌ترین مهلت</option>
-            {activeGoals.map((g) => <option key={g.id} value={g.id}>{g.title}</option>)}
-          </select>
-        </div>
+      {visible.length > 0 && (
+        <Btn className="mt-3" onClick={() => ctx.run(() => api.skipAllToday({ ids: visible.map((a) => a.id) }), "امروز تمام شد؛ فردا برمی‌گردند.")}>امروز تمام شد</Btn>
       )}
+      {skipped.length > 0 && (
+        <details className="mt-3">
+          <summary className="text-sm cursor-pointer py-1" style={{ color: "var(--dim)" }}>امروز کنار گذاشته‌ها ({num(skipped.length)})</summary>
+          <div className="space-y-1 mt-1">
+            {actions.filter((a) => skipped.includes(a.id)).map((a) => (
+              <div key={a.id} className="flex items-center justify-between gap-2 text-sm rounded-xl px-3 py-2" style={{ background: "var(--surface2)" }}>
+                <span className="truncate">{a.label}</span>
+                <Btn onClick={() => ctx.run(() => api.skipToday({ id: a.id, undo: true }), "به امروز برگشت.")}>برگردان</Btn>
+              </div>
+            ))}
+          </div>
+        </details>
+      )}
+      {(() => {
+        const steps = [
+          { label: "یک کارت بخوان", done: ctx.data.cards.some((c) => c.readAt) },
+          { label: "یک یادداشت بنویس", done: ctx.data.notes.length > 0 },
+          { label: "یک هدف انتخاب کن", done: activeGoals.length > 0 },
+        ];
+        return steps.every((x) => x.done) ? null : (
+          <div className="mt-3 rounded-2xl p-3" style={{ background: "var(--surface2)" }}>
+            <p className="text-sm font-bold mb-1">شروع در سه قدم</p>
+            {steps.map((x) => <p key={x.label} className="text-sm" style={{ color: x.done ? "var(--dim)" : "var(--text)" }}>{x.done ? "✓" : "○"} {x.label}</p>)}
+          </div>
+        );
+      })()}
       {reviewOpen && <FlashcardReview ctx={ctx} onClose={() => setReviewOpen(false)} />}
     </section>
   );
@@ -1041,7 +1068,7 @@ function UpdatePanel({ ctx }: { ctx: Ctx }) {
   const check = async () => {
     setChecking(true);
     try {
-      const r = await api.checkUpdate({});
+      const r = await api.checkUpdate({ manualConfirm: ctx.s.noEgress });
       ctx.setNotice(r.error
         ? `بررسی به‌روزرسانی ناموفق بود: ${r.error}`
         : r.updateAvailable
@@ -1084,7 +1111,7 @@ function UpdatePanel({ ctx }: { ctx: Ctx }) {
       </div>
       <div className="flex gap-2 flex-wrap mt-3">
         <Btn primary disabled={checking} onClick={check}>
-          <RefreshCw size={17} /> {checking ? "در حال بررسی مخزن…" : u.error ? "تلاش دوباره برای بررسی" : "بررسی به‌روزرسانی"}
+          <RefreshCw size={17} /> {checking ? "در حال بررسی مخزن…" : ctx.s.noEgress ? "بررسی دستی نسخه (استثنای بدون خروج داده)" : u.error ? "تلاش دوباره برای بررسی" : "بررسی به‌روزرسانی"}
         </Btn>
         {u.updateAvailable && (
           <Btn onClick={() => setPromptOpen(true)}><Sparkles size={17} /> به‌روزرسانی درجا</Btn>
@@ -1135,13 +1162,24 @@ function Feed({ ctx }: { ctx: Ctx }) {
 
   return (
     <div>
-      <StatusLine ctx={ctx} />
       <TodayCard ctx={ctx} />
-      {heldCount > 0 && (
-        <p role="status" className="text-sm rounded-2xl px-3 py-2 mb-4" style={{ background: "var(--surface2)", color: "var(--dim)" }}>
-          {num(heldCount)} کارت در صف بودجه نگه داشته شده؛ گم نشده و با خواندن یا ردکردن کارت‌های فعلی خودکار آزاد می‌شود.
-        </p>
-      )}
+      <details className="rounded-2xl px-3 py-2 mb-4" style={{ background: "var(--surface2)" }}>
+        <summary className="text-sm font-bold cursor-pointer py-1">وضعیت{heldCount > 0 ? ` · ${num(heldCount)} کارت در صف` : ""}</summary>
+        <div className="mt-2"><StatusLine ctx={ctx} /></div>
+        {heldCount > 0 && (
+          <div className="text-sm" style={{ color: "var(--dim)" }}>
+            <p className="mb-2">{num(heldCount)} کارت در صف بودجه است؛ گم نشده، با خالی‌شدن جا آزاد می‌شود و بعد از ۱۴ روز خودکار بایگانی می‌شود.</p>
+            <ul className="space-y-1.5">
+              {ctx.data.cards.filter((c) => c.heldAt && !c.archivedAt).map((c) => (
+                <li key={c.id} className="flex items-center justify-between gap-2 rounded-xl px-3 py-2" style={{ background: "var(--surface)" }}>
+                  <span className="truncate">{c.title}</span>
+                  <Btn onClick={() => ctx.run(() => api.removeHeldCard({ id: c.id }), "از صف حذف و بایگانی شد.")}>حذف از صف</Btn>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+      </details>
       {(() => { const open = ctx.data.notes.filter((n) => !n.convertedIdeaId && !n.convertedGoalId).length; return open > 0 ? (
         <button type="button" onClick={() => ctx.go("ideas")} className="w-full text-right text-sm rounded-2xl px-3 py-2 mb-4" style={{ background: "var(--surface2)", color: "var(--dim)" }}>
           {num(open)} یادداشت سریع هنوز به ایده یا هدف تبدیل نشده — ببینشان
@@ -1611,13 +1649,32 @@ function FlashcardManager({ ctx }: { ctx: Ctx }) {
         </Field>
         <Btn disabled={!deck.trim() || !bulk.trim()} onClick={async () => {
           const r = await api.saveFlashcardsBulk({ deck: deck.trim(), text: bulk });
-          ctx.setNotice(`${num(r.created)} کارت ساخته شد${r.rejected ? ` و ${num(r.rejected)} خط نامعتبر رد شد` : ""}.`);
+          ctx.setNotice(`${num(r.created)} کارت ساخته شد${r.rejected ? ` و ${num(r.rejected)} خط نامعتبر رد شد` : ""}${r.duplicates ? ` و ${num(r.duplicates)} تکراری ساخته نشد` : ""}.`);
           setBulk(""); ctx.run(async () => ({}));
         }}>ساخت دسته‌ای</Btn>
       </details>
+      {(() => {
+        const nowMs = Date.now();
+        const hist = ctx.data.flashcards.flatMap((c) => c.history ?? []);
+        const recall = (days: number) => {
+          const rows = hist.filter((h) => h.at >= nowMs - days * 864e5);
+          return rows.length ? `${num(Math.round(100 * rows.filter((h) => h.grade !== "again").length / rows.length))}٪ از ${num(rows.length)} مرور` : "داده‌ای نیست";
+        };
+        const hard = ctx.data.flashcards.filter((c) => c.lapses >= 3);
+        const decks = [...new Set(ctx.data.flashcards.map((c) => c.deck))];
+        return ctx.data.flashcards.length ? (
+          <div className="mt-3 text-sm leading-7" style={{ color: "var(--dim)" }}>
+            <p>یادآوری ۷ روز: {recall(7)} · ۳۰ روز: {recall(30)}</p>
+            <p>سررسید فردا: {num(ctx.data.flashcards.filter((c) => c.dueAt > nowMs && c.dueAt <= nowMs + 864e5).length)} · هفته‌ی آینده: {num(ctx.data.flashcards.filter((c) => c.dueAt > nowMs && c.dueAt <= nowMs + 7 * 864e5).length)}</p>
+            {decks.map((d) => { const rows = ctx.data.flashcards.filter((c) => c.deck === d); return (
+              <p key={d}>دسته‌ی {d}: {num(rows.length)} کارت، {num(rows.filter((c) => c.dueAt <= nowMs).length)} سررسیده، پایداری میانگین {num(Math.round(rows.reduce((a, c) => a + c.stability, 0) / rows.length * 10) / 10)}</p>); })}
+            {hard.length > 0 && <p>کارت سخت‌جان (نیازمند بازنویسی): {hard.map((c) => c.front).join("، ")}</p>}
+          </div>
+        ) : null;
+      })()}
       {ctx.data.flashcards.length > 0 && (
         <ul className="mt-3 space-y-1.5">
-          {ctx.data.flashcards.slice(0, 10).map((c) => (
+          {ctx.data.flashcards.filter((c) => (!deck || c.deck === deck)).slice(0, 20).map((c) => (
             <li key={c.id} className="flex items-center justify-between gap-2 rounded-xl px-3 py-2 text-sm" style={{ background: "var(--surface2)" }}>
               <span className="truncate">{c.front} <span style={{ color: "var(--dim)" }}>· {c.deck}</span></span>
               <span className="flex gap-1 shrink-0">
@@ -1652,7 +1709,7 @@ function LearningPlanForm({ goal, onSave }: { ctx: Ctx; goal: Goal; onSave: (pla
         focus: step ? step.title : "",
       });
     }
-    onSave({ durationDays: days, dailyMinutes: minutes, practiceDays, paused: false, sessions });
+    onSave({ durationDays: days, dailyMinutes: minutes, practiceDays, paused: false, deckId: goal.category, examIso: goal.targetIso, sessions });
   };
   return (
     <div className="mt-3 rounded-2xl p-3" style={{ background: "var(--surface2)" }}>
@@ -3111,7 +3168,6 @@ function SettingsView({ ctx }: { ctx: Ctx }) {
   const advancedCls = showAdvanced ? "" : "hidden";
   return (
     <div className="space-y-4">
-      <PrivacyDashboard ctx={ctx} />
       <details open className="rounded-3xl p-5" style={{ background: "var(--surface)", border: "1px solid var(--border)" }}>
         <summary className="font-bold cursor-pointer py-1">پروفایل و علاقه‌ها</summary>
         <div className="mt-3">
@@ -3126,8 +3182,21 @@ function SettingsView({ ctx }: { ctx: Ctx }) {
         </Field>
         <Field label="نیاز اصلی"><input aria-label="نیاز اصلی" value={local.mainNeed} onChange={(e) => setLocal({ ...local, mainNeed: e.target.value })} /></Field>
         <Btn primary onClick={() => save(local)}>ذخیره‌ی پروفایل</Btn>
+        <Field label="هدف این هفته">
+          <select aria-label="هدف این هفته" value={s.weeklyGoalId ?? ""}
+            onChange={(e) => ctx.run(() => api.saveSettings({ settings: { ...s, weeklyGoalId: e.target.value || null } }), "هدف این هفته انتخاب شد.")}>
+            <option value="">خودکار: نزدیک‌ترین مهلت</option>
+            {ctx.data.goals.filter((g) => g.status === "active").map((g) => <option key={g.id} value={g.id}>{g.title}</option>)}
+          </select>
+        </Field>
       </div>
       </details>
+      {s.uiLevel === "simple" ? (
+        <details className="rounded-3xl p-5" style={{ background: "var(--surface)", border: "1px solid var(--border)" }}>
+          <summary className="font-bold cursor-pointer py-1">پیشرفته: حریم خصوصی، منابع و به‌روزرسانی</summary>
+          <div className="mt-3"><PrivacyDashboard ctx={ctx} /></div>
+        </details>
+      ) : <PrivacyDashboard ctx={ctx} />}
 
       <details className={`rounded-3xl p-5 ${advancedCls}`} style={{ background: "var(--surface)", border: "1px solid var(--border)" }}>
         <summary className="font-bold cursor-pointer py-1">ظاهر و رابط</summary>

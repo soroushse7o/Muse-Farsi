@@ -1,0 +1,13 @@
+{
+  "client/src/App.tsx": 3955,
+  "client/src/api.ts": 20,
+  "client/src/globals.d.ts": 1,
+  "client/src/growth.ts": 62,
+  "client/src/main.tsx": 28,
+  "client/src/privacy.tsx": 107,
+  "client/src/ui.tsx": 138,
+  "server/src/actions.ts": 2562,
+  "server/src/egress.ts": 116,
+  "server/src/logic.ts": 121,
+  "server/src/schema.ts": 12
+}

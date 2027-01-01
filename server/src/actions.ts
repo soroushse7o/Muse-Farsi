@@ -5,11 +5,11 @@
 import { defineAction, z, type ActionsModule, type Ctx } from "@hatch/space-sdk";
 import { eq } from "drizzle-orm";
 import * as schema from "./schema";
-import { compareSemver, disconnectedSections, generationCapped, reviewSchedule, shouldAutoArchive, UNREAD_CAP } from "./logic";
-import { logEgress, settleCardBudget, unreadCount, type EgressEntry } from "./egress";
+import { compareSemver, disconnectedSections, generationCapped, migrateCardFields, migrateGoalFields, reviewSchedule, shouldAutoArchive, UNREAD_CAP } from "./logic";
+import { egressGate, EgressBlocked, logEgress, settleCardBudget, unreadCount, type EgressEntry } from "./egress";
 
-export const APP_VERSION = "1.12.0";
-export const DATA_VERSION = 9;
+export const APP_VERSION = "1.13.0";
+export const DATA_VERSION = 10;
 
 const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
 const now = () => Date.now();
@@ -161,6 +161,7 @@ const goalSchema = z.object({
     dailyMinutes: z.number().int().min(1).max(600),
     practiceDays: z.array(z.number().int().min(0).max(6)).default([]),
     paused: z.boolean().default(false),
+    deckId: z.string().default(""), examIso: z.string().nullable().default(null),
     sessions: z.array(z.object({
       id: z.string(), dateIso: z.string(), title: z.string(), done: z.boolean(),
       focus: z.string().default(""),
@@ -215,6 +216,7 @@ const flashcardSchema = z.object({
   stability: z.number().default(0), difficulty: z.number().default(0),
   reps: z.number().int().default(0), lapses: z.number().int().default(0),
   dueAt: z.number(), lastReviewAt: z.number().nullable().default(null),
+  history: z.array(z.object({ at: z.number(), grade: z.string() })).default([]),
   createdAt: z.number(),
 });
 const syncLogSchema = z.object({
@@ -426,8 +428,9 @@ async function generateCardsInternal(ctx: Ctx, topic: string, count: number): Pr
   })).default([]) });
   const runSearch = async (query: string): Promise<SearchResult[]> => {
     try {
-      await logEgress(egressStore(ctx), "web-search", "جست‌وجوی وب", `موضوع جست‌وجو: ${query}`);
-      const r = await ctx.tool.web_search(query, { language_code: "fa" });
+      const r = await egressGate(egressStore(ctx),
+        { noEgress: settings.noEgress, kind: "web-search", dest: "جست‌وجوی وب", summary: "جست‌وجوی موضوع کلی کارت روزانه (متن دقیق ذخیره نمی‌شود)" },
+        () => ctx.tool.web_search(query, { language_code: "fa" }));
       // Only http/https result links may ever be stored/rendered.
       return searchSchema.parse(r.content ?? {}).results
         .map((x) => ({ ...x, url: validHttpUrl(x.url) ? x.url : null }));
@@ -480,8 +483,9 @@ async function generateCardsInternal(ctx: Ctx, topic: string, count: number): Pr
 
   let generated: z.infer<typeof genSchema>;
   try {
-    await logEgress(egressStore(ctx), "inference", "مدل زبانی", `ساخت کارت از ${results.length} نتیجه‌ی جست‌وجو و موضوع‌های کلی: ${topics.join("، ")}`);
-    generated = await ctx.inference.complete(prompt, { schema: genSchema });
+    generated = await egressGate(egressStore(ctx),
+      { noEgress: settings.noEgress, kind: "inference", dest: "مدل زبانی", summary: `ساخت کارت از ${results.length} نتیجه‌ی جست‌وجو` },
+      () => ctx.inference.complete(prompt, { schema: genSchema }));
   } catch (e) {
     return { added: 0, error: e instanceof Error ? e.message : "تولید محتوا ناموفق بود", fromSources: 0, sourcesWithResults, capped: false };
   }
@@ -536,13 +540,13 @@ async function generateCardsInternal(ctx: Ctx, topic: string, count: number): Pr
           .replace(/Last (Updated|Crawl):[^\n]*/gi, "")
           .replace(/\*\*|__|^#{1,6}\s+/gm, "")
           .replace(/\s+/g, " ").trim().slice(0, 3000);
-        summary = await ctx.inference.complete([
+        summary = await egressGate(egressStore(ctx), { noEgress: settings.noEgress, kind: "inference", dest: "مدل زبانی", summary: "خلاصه‌سازی نتیجه‌ی منبع شخصی" }, () => ctx.inference.complete([
           "از مطلب زیر یک کارت فارسی کوتاه بساز: عنوان روشن و متن ۲ تا ۳ جمله‌ی فارسی طبیعی.",
           "فقط بر اساس همین مطلب بنویس؛ واقعیت، آمار یا تاریخی که در مطلب نیست اضافه نکن.",
           "متن خام صفحه، فهرست مطالب، نشانه‌گذاری مارک‌داون و عبارت‌های انگلیسیِ قالب صفحه را نیاور.",
           `عنوان مطلب: ${top.title}`,
           `متن مطلب: ${clean}`,
-        ].join("\n"), { schema: z.object({ title: z.string(), body: z.string() }) });
+        ].join("\n"), { schema: z.object({ title: z.string(), body: z.string() }) }));
       } catch { summary = null; }
       if (summary?.title.trim() && summary?.body.trim()) {
       const card: Card = {
@@ -863,6 +867,21 @@ async function migrateDataModel(ctx: Ctx): Promise<Settings> {
       if (parsed.success) await putDoc(ctx, "cards", String(raw.id), parsed.data);
     }
   }
+  if (s.schemaVersion < 10) {
+    // v9 -> v10: plan deck link + flashcard history defaults via the same
+    // pure transforms the unit tests exercise. A corrupt record blocks the
+    // version bump instead of being silently skipped.
+    for (const raw of await loadDocs<Record<string, unknown>>(ctx, "cards")) {
+      const parsed = cardSchema.safeParse(migrateCardFields(raw, s.schemaVersion));
+      if (!parsed.success) throw new Error("رکورد کارت خراب است؛ مهاجرت متوقف شد و نسخه بالا نرفت");
+      await putDoc(ctx, "cards", String(raw.id), parsed.data);
+    }
+    for (const raw of await loadDocs<Record<string, unknown>>(ctx, "goals")) {
+      const parsed = goalSchema.safeParse(migrateGoalFields(raw, s.schemaVersion));
+      if (!parsed.success) throw new Error("رکورد هدف خراب است؛ مهاجرت متوقف شد و نسخه بالا نرفت");
+      await putDoc(ctx, "goals", String(raw.id), parsed.data);
+    }
+  }
   s.schemaVersion = DATA_VERSION;
   await saveSettings(ctx, s);
   return s;
@@ -941,6 +960,19 @@ function topChangelogSection(md: string): string {
   const body = (end < 0 ? rest : rest.slice(0, end)).join("\n").trim();
   const heading = (lines[start] ?? "").replace(/^##\s+/, "").trim();
   return `${heading}\n\n${body}`.trim().slice(0, 4000);
+}
+
+// Share export allowlist (K3): only public card fields ever leave.
+function sharePayload(cards: Card[], cardIds?: string[]) {
+  const chosen = cards.filter((c) => c.saved && !c.archivedAt && (!cardIds || cardIds.includes(c.id)));
+  return {
+    app: "muse-farsi-share", appVersion: APP_VERSION, dataVersion: DATA_VERSION,
+    exportedAt: new Date().toISOString(),
+    cards: chosen.map((c) => ({
+      kind: c.kind, title: c.title, body: c.body, topic: c.topic,
+      sourceName: c.sourceName, sourceUrl: c.sourceUrl, publishedAt: c.publishedAt,
+    })),
+  };
 }
 
 export const Actions = {
@@ -1186,11 +1218,11 @@ export const Actions = {
         steps: z.array(z.string()),
       })) });
       try {
-        const r = await ctx.inference.complete([
+        const r = await egressGate(egressStore(ctx), { noEgress: settings.noEgress, kind: "inference", dest: "مدل زبانی", summary: "ساخت ایده از موضوع کلی" }, () => ctx.inference.complete([
           "سه ایده‌ی عملی فارسی بساز؛ هر کدام با عنوان، توضیح کوتاه، موضوع، برآورد زمان، سختی (آسان/متوسط/سخت)، اولین قدم مشخص و ۳ تا ۵ قدم کوچک برای تبدیل به هدف.",
           args.topic ? `موضوع: ${args.topic}` : settings.interests.length ? `علاقه‌ها: ${settings.interests.join("، ")}` : "موضوع آزاد و کاربردی برای زندگی روزمره و رشد شخصی.",
           settings.experience ? `سطح تجربه‌ی کاربر: ${settings.experience}` : "",
-        ].filter(Boolean).join("\n"), { schema: schemaGen });
+        ].filter(Boolean).join("\n"), { schema: schemaGen }));
         const existing = await loadDocs<Idea>(ctx, "ideas");
         const seen = new Set(existing.map((i) => normKey(i.title)));
         let added = 0;
@@ -2057,7 +2089,7 @@ export const Actions = {
         id: existing?.id ?? uid(), deck: args.deck, front: args.front, back: args.back,
         stability: existing?.stability ?? 0, difficulty: existing?.difficulty ?? 0,
         reps: existing?.reps ?? 0, lapses: existing?.lapses ?? 0,
-        dueAt: existing?.dueAt ?? now(), lastReviewAt: existing?.lastReviewAt ?? null,
+        dueAt: existing?.dueAt ?? now(), lastReviewAt: existing?.lastReviewAt ?? null, history: existing?.history ?? [],
         createdAt: existing?.createdAt ?? now(),
       };
       await putDoc(ctx, "flashcards", card.id, card);
@@ -2079,6 +2111,7 @@ export const Actions = {
       await putDoc(ctx, "flashcards", card.id, {
         ...parsed.data, dueAt: sched.dueAt, stability: sched.stability,
         reps: sched.reps, lapses: sched.lapses, lastReviewAt: now(),
+        history: [...parsed.data.history, { at: now(), grade: args.grade }].slice(-200),
       });
       await recordActivity(ctx, {
         dedupeKey: `flashcard-review:${tehranDayKey()}`,
@@ -2088,6 +2121,17 @@ export const Actions = {
       });
       ctx.invalidateQueries();
       return { ok: true, dueAt: sched.dueAt };
+    },
+  }),
+
+  restoreFlashcard: defineAction({
+    description: "Restores a flashcard snapshot to undo the last review grade.",
+    request: z.object({ card: flashcardSchema }),
+    response: okResponse,
+    async handler(ctx, args) {
+      await putDoc(ctx, "flashcards", args.card.id, args.card);
+      ctx.invalidateQueries();
+      return { ok: true };
     },
   }),
 
@@ -2108,19 +2152,25 @@ export const Actions = {
 
   purgeTraces: defineAction({
     description: "Purges sync traces on explicit user request: deletion tombstones, sync logs and old automatic backups. Returns exact counts purged.",
-    request: z.object({}),
+    request: z.object({ categories: z.array(z.enum(["tombstones", "syncLogs", "backups", "egressLogs"])).optional(), egressRetentionDays: z.number().int().min(0).max(3650).optional() }),
     response: z.object({ ok: z.boolean(), tombstones: z.number(), syncLogs: z.number(), backups: z.number(), egressLogs: z.number() }),
-    async handler(ctx) {
+    async handler(ctx, args) {
+      const cats = new Set(args.categories ?? ["tombstones", "syncLogs", "backups", "egressLogs"]);
       const s = await getSettings(ctx);
-      const tombstones = s.deletedSyncKeys.length;
-      s.deletedSyncKeys = [];
+      const tombstones = cats.has("tombstones") ? s.deletedSyncKeys.length : 0;
+      if (cats.has("tombstones")) s.deletedSyncKeys = [];
       await saveSettings(ctx, s);
       let syncLogs = 0;
-      for (const log of await loadDocs<{ id: string }>(ctx, "syncLogs")) { await deleteDoc(ctx, log.id); syncLogs++; }
+      if (cats.has("syncLogs")) for (const log of await loadDocs<{ id: string }>(ctx, "syncLogs")) { await deleteDoc(ctx, log.id); syncLogs++; }
       let backups = 0;
-      for (const row of await loadBackupRows(ctx)) { await deleteDoc(ctx, row.id); backups++; }
+      if (cats.has("backups")) for (const row of await loadBackupRows(ctx)) { await deleteDoc(ctx, row.id); backups++; }
       let egressLogs = 0;
-      for (const log of await loadDocs<{ id: string }>(ctx, "egressLogs" as Collection)) { await deleteDoc(ctx, log.id); egressLogs++; }
+      if (cats.has("egressLogs")) {
+        const cutoff = args.egressRetentionDays ? now() - args.egressRetentionDays * 864e5 : Infinity;
+        for (const log of await loadDocs<{ id: string; at?: number }>(ctx, "egressLogs" as Collection)) {
+          if ((log.at ?? 0) <= cutoff) { await deleteDoc(ctx, log.id); egressLogs++; }
+        }
+      }
       ctx.invalidateQueries();
       return { ok: true, tombstones, syncLogs, backups, egressLogs };
     },
@@ -2157,7 +2207,7 @@ export const Actions = {
       const syncLogs = await loadDocs(ctx, "syncLogs");
       const egressLogs = await loadDocs(ctx, "egressLogs" as Collection);
       const backups = await loadBackupRows(ctx);
-      const bytes = (v: unknown) => JSON.stringify(v).length;
+      const bytes = (v: unknown) => new TextEncoder().encode(JSON.stringify(v)).length;
       return {
         tombstones: s.deletedSyncKeys.length, tombstoneBytes: bytes(s.deletedSyncKeys),
         syncLogs: syncLogs.length, syncLogBytes: bytes(syncLogs),
@@ -2170,39 +2220,104 @@ export const Actions = {
   saveFlashcardsBulk: defineAction({
     description: "Creates flashcards in bulk from pasted «پرسش | پاسخ» lines into one deck; malformed lines are counted and reported, never silently dropped.",
     request: z.object({ deck: z.string().trim().min(1).max(120), text: z.string().trim().min(1).max(20000) }),
-    response: z.object({ ok: z.boolean(), created: z.number(), rejected: z.number() }),
+    response: z.object({ ok: z.boolean(), created: z.number(), rejected: z.number(), duplicates: z.number() }),
     async handler(ctx, args) {
-      let created = 0; let rejected = 0;
+      let created = 0; let rejected = 0; let duplicates = 0;
+      const seenFronts = new Set((await loadDocs<{ front: string; deck: string }>(ctx, "flashcards")).filter((x) => x.deck === args.deck).map((x) => normKey(x.front)));
       for (const line of args.text.split("\n")) {
         const trimmed = line.trim();
         if (!trimmed) continue;
         const [front, ...rest] = trimmed.split("|").map((x) => x.trim());
         const back = rest.join(" | ").trim();
         if (!front || !back) { rejected++; continue; }
+        if (seenFronts.has(normKey(front))) { duplicates++; continue; }
+        seenFronts.add(normKey(front));
         const cardId = uid();
         await putDoc(ctx, "flashcards", cardId, {
           id: cardId, deck: args.deck, front, back,
           stability: 0, difficulty: 0, reps: 0, lapses: 0,
-          dueAt: now(), lastReviewAt: null, createdAt: now(),
+          dueAt: now(), lastReviewAt: null, history: [], createdAt: now(),
         });
         created++;
       }
       ctx.invalidateQueries();
-      return { ok: created > 0, created, rejected };
+      return { ok: created > 0, created, rejected, duplicates };
+    },
+  }),
+
+  previewShare: defineAction({
+    description: "Exact server-side preview of the minimal share export (count, titles, byte size) from the same function that builds the file.",
+    request: z.object({ cardIds: z.array(z.string()).max(500).optional() }),
+    response: z.object({ count: z.number(), titles: z.array(z.string()), bytes: z.number() }),
+    async handler(ctx, args) {
+      const cards = await loadDocs<Card>(ctx, "cards");
+      const payload = sharePayload(cards, args.cardIds);
+      return { count: payload.cards.length, titles: payload.cards.map((c) => c.title),
+        bytes: new TextEncoder().encode(JSON.stringify(payload, null, 2)).length };
+    },
+  }),
+
+  previewImport: defineAction({
+    description: "Sensitive-diff preview before replace-import: counts, new sources (which will start inactive), interests and tombstones in the file versus current data.",
+    request: z.object({ payloadJson: z.string().max(5_000_000) }),
+    response: z.object({ ok: z.boolean(), error: z.string().nullable(), counts: z.record(z.string(), z.number()),
+      newSources: z.array(z.string()), interests: z.array(z.string()), tombstones: z.number() }),
+    async handler(ctx, args) {
+      let parsed: Record<string, unknown>;
+      try { parsed = JSON.parse(args.payloadJson) as Record<string, unknown>; }
+      catch { return { ok: false, error: "این فایل داده معتبر نیست.", counts: {}, newSources: [], interests: [], tombstones: 0 }; }
+      const counts: Record<string, number> = {};
+      for (const c of COLLECTIONS) counts[c] = Array.isArray(parsed[c]) ? (parsed[c] as unknown[]).length : 0;
+      const fileSources = (Array.isArray(parsed.sources) ? parsed.sources : []) as { name?: string }[];
+      const fileSettings = settingsSchema.safeParse(parsed.settings ?? {});
+      return { ok: true, error: null, counts,
+        newSources: fileSources.map((x) => String(x.name ?? "")).filter(Boolean).slice(0, 20),
+        interests: fileSettings.success ? fileSettings.data.interests : [],
+        tombstones: fileSettings.success ? fileSettings.data.deletedSyncKeys.length : 0 };
+    },
+  }),
+
+  removeHeldCard: defineAction({
+    description: "Removes one held (queued) card from the budget queue by archiving it, on explicit user tap.",
+    request: z.object({ id: z.string() }),
+    response: okResponse,
+    async handler(ctx, args) {
+      const card = (await loadDocs<Card>(ctx, "cards")).find((c) => c.id === args.id);
+      const parsed = card ? cardSchema.safeParse(card) : null;
+      if (parsed?.success) await putDoc(ctx, "cards", args.id, { ...parsed.data, heldAt: null, archivedAt: now() });
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  skipAllToday: defineAction({
+    description: "«امروز تمام شد»: skips all given remaining today items for today's Tehran date in one tap.",
+    request: z.object({ ids: z.array(z.string().max(200)).max(50) }),
+    response: z.object({ ok: z.boolean(), date: z.string(), ids: z.array(z.string()) }),
+    async handler(ctx, args) {
+      const s = await getSettings(ctx);
+      const today = tehranDayKey();
+      const ids = s.skippedToday.date === today ? [...s.skippedToday.ids] : [];
+      for (const id of args.ids) if (!ids.includes(id)) ids.push(id);
+      s.skippedToday = { date: today, ids };
+      await saveSettings(ctx, s);
+      ctx.invalidateQueries();
+      return { ok: true, date: today, ids };
     },
   }),
 
   checkUpdate: defineAction({
     description: "Really fetches the public Muse-Farsi repository package.json and CHANGELOG from GitHub, semver-compares the latest version with the running app version, stores the result, and returns it. On any fetch/parse failure updateAvailable is false with an honest error; an update is reported only when the repository version is strictly newer.",
-    request: z.object({}),
+    request: z.object({ manualConfirm: z.boolean().optional() }),
     response: updateStatusSchema,
-    async handler(ctx) {
+    async handler(ctx, args) {
+      const settings = await getSettings(ctx);
       const checkedAt = now();
       try {
-        const [pkgText, changelogText] = await Promise.all([
-          fetchUpdateText(UPDATE_PACKAGE_URL),
-          fetchUpdateText(UPDATE_CHANGELOG_URL),
-        ]);
+        const [pkgText, changelogText] = await egressGate(egressStore(ctx),
+          { noEgress: settings.noEgress, kind: "update-check", dest: "raw.githubusercontent.com",
+            summary: "بررسی دستی نسخه‌ی مخزن", manualException: !!args.manualConfirm },
+          () => Promise.all([fetchUpdateText(UPDATE_PACKAGE_URL), fetchUpdateText(UPDATE_CHANGELOG_URL)]));
         let latest: unknown = null;
         try { latest = (JSON.parse(pkgText) as { version?: unknown }).version; } catch { latest = null; }
         if (typeof latest !== "string" || !/^\d+\.\d+\.\d+$/.test(latest)) {
@@ -2242,7 +2357,7 @@ export const Actions = {
     response: updateStatusSchema,
     async handler(ctx, args) {
       const settings = await getSettings(ctx);
-      if (!settings.autoUpdateCheck && (args.source ?? "daily-agent") === "daily-agent") {
+      if (!settings.autoUpdateCheck || settings.noEgress) {
         // Automatic update check is off: keep the stored status untouched.
         return normalizeUpdateStatus(settings.updateStatus);
       }
@@ -2288,7 +2403,7 @@ export const Actions = {
 
   exportData: defineAction({
     description: "Exports all app data as versioned JSON, including Muse sync identity fields, sync log and the last update-check status (no secrets or tokens).",
-    request: z.object({ includePersonal: z.boolean().optional(), mode: z.enum(["full", "safe", "share"]).optional() }),
+    request: z.object({ includePersonal: z.boolean().optional(), mode: z.enum(["full", "safe", "share"]).optional(), cardIds: z.array(z.string()).max(500).optional() }),
     response: z.object({ payloadJson: z.string() }),
     async handler(ctx, args) {
       const settings = await getSettings(ctx);
@@ -2302,11 +2417,7 @@ export const Actions = {
       for (const c of COLLECTIONS) data[c] = await loadDocs(ctx, c);
       if (args.mode === "share") {
         // Minimal share export: saved cards only, nothing else.
-        const saved = (data.cards as Card[]).filter((c) => c.saved && !c.archivedAt);
-        return { payloadJson: JSON.stringify({
-          app: "muse-farsi-share", appVersion: APP_VERSION, dataVersion: DATA_VERSION,
-          exportedAt: new Date().toISOString(), cards: saved,
-        }, null, 2) };
+        return { payloadJson: JSON.stringify(sharePayload(data.cards as Card[], args.cardIds), null, 2) };
       }
       if (args.includePersonal === false || args.mode === "safe") {
         // Safer export: no quick notes, no goals, no learnings.
@@ -2352,7 +2463,8 @@ export const Actions = {
         for (const item of validated[c] ?? []) {
           const itemSyncKey = syncKeyOf(item as { id: string } & SyncIdentity);
           if (args.mode === "merge" && (existingIds.has(item.id) || (itemSyncKey && existingSyncKeys.has(itemSyncKey)))) { skippedExisting++; continue; }
-          await putDoc(ctx, c, item.id, item);
+          const toWrite = c === "sources" ? { ...item, active: false } : item;
+          await putDoc(ctx, c, item.id, toWrite);
           imported++;
         }
       }
@@ -2374,7 +2486,9 @@ export const Actions = {
           updateStatus: DEFAULT_UPDATE_STATUS, dismissedUpdateVersion: null, updatePrompt: DEFAULT_UPDATE_PROMPT,
           syncConnections: current.syncConnections, syncPaused: current.syncPaused,
           autoUpdateCheck: current.autoUpdateCheck, noEgress: current.noEgress,
+          deletedSyncKeys: [...new Set([...current.deletedSyncKeys, ...importedSettings.data.deletedSyncKeys])],
         });
+        reasons.push("quarantine: منابع واردشده غیرفعال شروع شدند؛ خودت فعالشان کن");
         reasons.push("update: وضعیت به‌روزرسانی فایل وارد نشد و صفر شد؛ بررسی واقعی تازه لازم است");
         reasons.push("privacy: کلیدهای حریم خصوصی فعلی حفظ شدند و از فایل تغییر نکردند");
       }
@@ -2423,10 +2537,13 @@ export const Actions = {
     request: z.object({ confirm: z.literal("پاک کن") }),
     response: okResponse,
     async handler(ctx) {
-      for (const c of [...COLLECTIONS, "backups"] as Collection[]) {
+      const prior = await getSettings(ctx);
+      for (const c of [...COLLECTIONS, "backups", "egressLogs"] as Collection[]) {
         for (const item of await loadDocs<{ id: string }>(ctx, c)) await deleteDoc(ctx, item.id);
       }
-      const fresh = settingsSchema.parse({ seeded: true, onboarded: false, schemaVersion: DATA_VERSION });
+      const fresh = settingsSchema.parse({ seeded: true, onboarded: false, schemaVersion: DATA_VERSION,
+        syncConnections: prior.syncConnections, syncPaused: prior.syncPaused,
+        autoUpdateCheck: prior.autoUpdateCheck, noEgress: prior.noEgress });
       await saveSettings(ctx, fresh);
       const t = now();
       for (const [i, b] of BRANCHES.entries()) {
