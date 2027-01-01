@@ -790,7 +790,7 @@ function Feed({ ctx }: { ctx: Ctx }) {
               <ol className="space-y-2 text-[15px] leading-7 list-none">
                 <li><b>۱.</b> یک کارت بخوان و اگر خوشت آمد «ذخیره» بزن.</li>
                 <li><b>۲.</b> در «ایده‌ها» یک ایده را به هدف تبدیل کن و قدم اولش را تیک بزن.</li>
-                <li><b>۳.</b> در «ابزارها» یا «شخصی‌سازی» پرامپت ابزار دلخواهت را بساز، کپی کن و در گفت‌وگوی تازه‌ای با Muse بچسبان و بفرست تا خودش آن را برایت بسازد.</li>
+                <li><b>۳.</b> در «ابزارها» یا «شخصی‌سازی» پرامپت ابزار دلخواهت را بساز و در صفحه‌ی جدید برای Muse بفرست تا خودش آن را برایت بسازد.</li>
               </ol>
               <div className="flex gap-2 mt-3 flex-wrap">
                 <Btn primary onClick={() => ctx.go("ideas")}>قدم ۲: دیدن ایده‌ها</Btn>
@@ -1229,47 +1229,37 @@ const BUILD_TEMPLATES: { type: BuildType; name: string; icon: string; purpose: s
 type PromptStatus = "prompt-ready" | "copied" | "sent" | "pending" | "created" | "failed";
 const PROMPT_STATUS_FA: Record<string, string> = {
   draft: "پرامپت آماده", "prompt-ready": "پرامپت آماده", copied: "کپی‌شده", sent: "فرستاده‌شده",
-  pending: "در انتظار ساخت", created: "ساخته‌شده", failed: "ناموفق", paused: "متوقف",
+  pending: "در انتظار ساخت", created: "ساخته‌شده (تأییدشده توسط کاربر)", failed: "ناموفق", paused: "متوقف",
 };
 
 function PromptPage(props: {
   title: string; text: string; status: string;
-  result?: string | null; resultSource?: string | null;
-  sentAt?: number | null; completedAt?: number | null;
   onClose: () => void;
   onStatus: (status: PromptStatus) => void;
-  onSaveText: (text: string) => Promise<void>;
+  onDirectSend: (text: string) => Promise<boolean>;
 }) {
+  const [sending, setSending] = useState(false);
   const [copyMsg, setCopyMsg] = useState("");
   const [edited, setEdited] = useState(props.text);
   const sensitive = /شماره کارت|کد ملی|رمز عبور|توکن من|PHQ|GAD|نمره‌ی [۰-۹\d]|ایمیل من|شماره تلفن|تشخیص پزشکی/.test(edited);
   return (
     <Modal title={`صفحه‌ی پرامپت: ${props.title}`} onClose={props.onClose}>
       <p className="text-sm leading-7 mb-2">
-        این پرامپت دقیق و شخصی‌سازی‌شده آماده‌ی کپی است؛ هیچ‌چیز خودکار از برنامه فرستاده نمی‌شود.
+        ابزار داخل برنامه اجرا نمی‌شود؛ این پرامپت کامل را برای Muse بفرست تا با هدف‌های خودت بسازدش.
       </p>
       <p role="note" className="rounded-2xl px-3 py-2 text-sm leading-6 mb-3" style={{ background: "#fef3c7", color: "#78350f" }}>
-        گفت‌وگوی تازه‌ای با Muse باز کن، متن را بچسبان و بفرست؛ ساخت آنجا دستی انجام می‌شود و بعد وضعیت را همین‌جا با تأیید خودت جلو می‌بری.
+        گفت‌وگوی تازه مستقیم از اینجا باز نمی‌شود: «کپی کن» را بزن و در گفت‌وگوی تازه بچسبان، یا «ارسال مستقیم» را بزن.
       </p>
       {sensitive && (
         <p role="alert" className="rounded-2xl px-3 py-2 text-sm leading-6 mb-3" style={{ background: "#fee2e2", color: "#7f1d1d" }}>
-          این پرامپت ممکن است داده‌ی حساس داشته باشد؛ پیش از کپی، متن را در «دیدن متن کامل» بررسی و هرچه لازم نیست حذف کن.
+          این پرامپت ممکن است داده‌ی حساس داشته باشد؛ پیش از کپی یا ارسال، متن را در «دیدن متن کامل» بررسی و هرچه لازم نیست حذف کن.
         </p>
       )}
       <p className="text-xs mb-3" style={{ color: "var(--dim)" }}>
-        وضعیت فعلی: <b>{PROMPT_STATUS_FA[props.status] ?? props.status}</b>
-        {props.sentAt ? ` · ارسال: ${jalali(props.sentAt)}` : ""}
-        {props.completedAt ? ` · پایان: ${jalali(props.completedAt)}` : ""}
-        {props.resultSource ? " · وضعیت با تأیید دستی تو ثبت شده است" : ""}
-        {" "}· فقط همین متن با کپی بیرون می‌رود و ویرایشت پیش از کپی ذخیره می‌شود؛ همان متن ویرایش‌شده کپی می‌شود.
+        وضعیت فعلی: <b>{PROMPT_STATUS_FA[props.status] ?? props.status}</b> · فقط همین متن با کپی یا ارسال بیرون می‌رود.
       </p>
-      {props.result && (
-        <div className="rounded-2xl p-3 text-sm leading-7 whitespace-pre-wrap mb-3" style={{ background: "var(--surface2)" }}>
-          <span className="font-bold block mb-1">نتیجه‌ی ساخت</span>{props.result}
-        </div>
-      )}
       <details className="mb-3">
-        <summary className="font-bold cursor-pointer py-1 text-sm">دیدن متن کامل و ویرایش پیش از کپی</summary>
+        <summary className="font-bold cursor-pointer py-1 text-sm">دیدن متن کامل و ویرایش پیش از ارسال</summary>
         <textarea aria-label="متن کامل پرامپت، قابل ویرایش" rows={12} value={edited} onChange={(e) => setEdited(e.target.value)}
           className="w-full rounded-2xl p-3 text-sm leading-7 mt-2" style={{ background: "var(--surface2)", color: "var(--text)", border: "1px solid var(--border)" }} />
       </details>
@@ -1277,19 +1267,23 @@ function PromptPage(props: {
       <div className="sticky bottom-0 pt-3 pb-1" style={{ background: "var(--surface)", borderTop: "1px solid var(--border)" }}>
         <div className="flex gap-2 flex-wrap">
           <Btn primary className="flex-1 min-w-36" onClick={async () => {
-            await props.onSaveText(edited);
             const ok = await copyText(edited);
             if (ok) props.onStatus("copied");
-            setCopyMsg(ok ? "کپی و ذخیره شد؛ وضعیت: کپی‌شده. حالا گفت‌وگوی تازه‌ای با Muse باز کن، بچسبان و بفرست؛ بعد اینجا «فرستاده‌شده (تأیید دستی من)» را بزن." : "کپی خودکار نشد؛ متن را در «دیدن متن کامل» دستی انتخاب و کپی کن.");
-          }}><Copy size={17} /> کپی کن و خودت بفرست</Btn>
+            setCopyMsg(ok ? "کپی شد. حالا گفت‌وگوی تازه‌ای با Muse باز کن، بچسبان و بفرست؛ بعد اینجا «فرستاده‌شده» را تأیید کن." : "کپی خودکار نشد؛ متن را در «دیدن متن کامل» دستی انتخاب و کپی کن.");
+          }}><Copy size={17} /> کپی کن</Btn>
+          <Btn disabled={sending} className="flex-1 min-w-36" onClick={async () => {
+            setSending(true);
+            try { if (await props.onDirectSend(edited)) props.onStatus("pending"); }
+            finally { setSending(false); }
+          }}><Send size={17} /> {sending ? "در حال ارسال…" : "ارسال مستقیم به Muse"}</Btn>
           <Btn label="خروجی پرامپت" onClick={() => downloadText(`${props.title}.md`, edited, "text/markdown")}><Download size={17} /></Btn>
         </div>
-        <p className="text-sm font-bold mt-3 mb-2">ثبت دستی وضعیت (بعد از فرستادن خودت در گفت‌وگو)</p>
+        <p className="text-sm font-bold mt-3 mb-2">بعد از فرستادن، نتیجه چه شد؟</p>
         <div className="flex gap-2 flex-wrap">
-          <Chip active={props.status === "sent"} onClick={async () => { await props.onSaveText(edited); props.onStatus("sent"); }}>فرستاده‌شده (تأیید دستی من)</Chip>
-          <Chip active={props.status === "pending"} onClick={async () => { await props.onSaveText(edited); props.onStatus("pending"); }}>در انتظار ساخت (تأیید دستی من)</Chip>
-          <Chip active={props.status === "created"} onClick={async () => { await props.onSaveText(edited); props.onStatus("created"); }}>ساخته‌شده (تأیید دستی من)</Chip>
-          <Chip active={props.status === "failed"} onClick={async () => { await props.onSaveText(edited); props.onStatus("failed"); }}>ناموفق (تأیید دستی من)</Chip>
+          <Chip active={props.status === "sent"} onClick={() => props.onStatus("sent")}>فرستاده‌شده (تأیید من)</Chip>
+          <Chip active={props.status === "pending"} onClick={() => props.onStatus("pending")}>در انتظار ساخت</Chip>
+          <Chip active={props.status === "created"} onClick={() => props.onStatus("created")}>ساخته‌شده (تأییدشده توسط کاربر)</Chip>
+          <Chip active={props.status === "failed"} onClick={() => props.onStatus("failed")}>ناموفق</Chip>
         </div>
       </div>
     </Modal>
@@ -1316,7 +1310,7 @@ function Tools({ ctx }: { ctx: Ctx }) {
     id: uid(), type, name: "", icon: "🛠️", purpose: "", context: "", constraints: "",
     inputs: "", outputs: "", instructions: "", specialty: "",
     permissions: ["خواندن داده‌های همین اپ"], scheduleText: "",
-    status: "prompt-ready", requestText: "", testResult: null, promptEdited: false, sentAt: null, completedAt: null, resultSource: null, createdAt: Date.now(),
+    status: "prompt-ready", requestText: "", testResult: null, createdAt: Date.now(),
   });
   const saveAndOpen = async (item: BuildItem, msg: string) => {
     try {
@@ -1361,11 +1355,11 @@ function Tools({ ctx }: { ctx: Ctx }) {
   return (
     <div>
       <section className="rounded-3xl p-4 mb-4" style={{ background: "var(--surface)", border: "2px solid var(--accent)" }}>
-        <h2 className="font-extrabold mb-1">شخصی‌سازی؛ پرامپت دقیق آماده‌ی کپی</h2>
+        <h2 className="font-extrabold mb-1">پرامپت‌ساز شخصی‌سازی</h2>
         <p className="text-sm leading-7" style={{ color: "var(--dim)" }}>
-          ابزارها: آماده‌ها؛ شخصی‌سازی: ساختنیِ خودت. هدف و زمینه‌ات را ساده می‌گویی و پرامپت کامل و شخصی‌سازی‌شده آماده‌ی کپی می‌شود تا خودت در گفت‌وگوی تازه‌ای با Muse بفرستی؛ هیچ‌چیز خودکار فرستاده نمی‌شود.
+          ابزارها: آماده‌ها؛ شخصی‌سازی: ساختنیِ خودت. اینجا ابزار داخل برنامه اجرا نمی‌شود؛ هدف و زمینه‌ات را ساده می‌گویی و پرامپت کاملش در صفحه‌ی جدید برای Muse آماده می‌شود.
         </p>
-        <Btn className="mt-3" onClick={() => ctx.go("modules")}><Wand2 size={17} /> ابزارهای آماده هم پرامپت آماده‌ی کپی می‌سازند؛ ببینشان</Btn>
+        <Btn className="mt-3" onClick={() => ctx.go("modules")}><Wand2 size={17} /> ابزارهای آماده هم پرامپت‌سازند؛ ببینشان</Btn>
       </section>
 
       <div className="grid grid-cols-2 gap-2 mb-4" role="group" aria-label="دو راه ساخت پرامپت">
@@ -1386,7 +1380,7 @@ function Tools({ ctx }: { ctx: Ctx }) {
           <div className="flex gap-2 flex-wrap mb-3">
             {BUILD_TYPES.map((t) => <Chip key={t.id} active={templateType === t.id} onClick={() => setTemplateType(t.id)}>{t.label}</Chip>)}
           </div>
-          <p className="text-sm mb-3" style={{ color: "var(--dim)" }}>{BUILD_TYPES.find((t) => t.id === templateType)?.desc}. با یک لمس پرامپت کامل و آماده‌ی کپی‌اش باز می‌شود.</p>
+          <p className="text-sm mb-3" style={{ color: "var(--dim)" }}>{BUILD_TYPES.find((t) => t.id === templateType)?.desc}. با یک لمس پرامپت کاملش در صفحه‌ی جدید باز می‌شود.</p>
           <div className="grid sm:grid-cols-2 gap-2">
             {BUILD_TEMPLATES.filter((t) => t.type === templateType).map((t) => (
               <button key={t.name} type="button" aria-label={`پرامپت بساز از قالب ${t.name}`}
@@ -1494,11 +1488,11 @@ function Tools({ ctx }: { ctx: Ctx }) {
             {b.permissions.length > 0 && <p className="text-xs mt-2" style={{ color: "var(--dim)" }}>دسترسی‌ها: {b.permissions.join("، ")}</p>}
             {b.testResult && (
               <div className="mt-3 rounded-2xl p-3 text-sm leading-7 whitespace-pre-wrap" style={{ background: "var(--surface2)" }}>
-                <span className="font-bold block mb-1">نتیجه‌ی ساخت{b.resultSource ? " (تأیید دستی تو)" : ""}</span>{b.testResult}
+                <span className="font-bold block mb-1">سابقه‌ی قبلی</span>{b.testResult}
               </div>
             )}
             <div className="flex gap-1.5 mt-3 flex-wrap">
-              <Btn primary onClick={() => setPromptBuild(b)}><Copy size={17} /> باز کردن پرامپت و کپی</Btn>
+              <Btn primary onClick={() => setPromptBuild(b)}><Send size={17} /> فرستادن به صفحه‌ی جدید</Btn>
               <Btn label="ویرایش پرامپت" onClick={() => { setWizard(b); setStep(0); }}><Pencil size={17} /> ویرایش</Btn>
               <Btn onClick={() => ctx.run(() => api.duplicateBuild({ id: b.id }), "پرامپت تکثیر شد.")}>تکثیر</Btn>
               <Btn label="خروجی پرامپت" onClick={() => downloadText(`${b.name}.md`, b.requestText, "text/markdown")}><Download size={17} /></Btn>
@@ -1510,12 +1504,14 @@ function Tools({ ctx }: { ctx: Ctx }) {
 
       {promptBuild && (
         <PromptPage title={promptBuild.name} text={promptBuild.requestText} status={promptBuild.status}
-          result={promptBuild.testResult} resultSource={promptBuild.resultSource}
-          sentAt={promptBuild.sentAt} completedAt={promptBuild.completedAt}
           onClose={() => setPromptBuild(null)}
           onStatus={(status) => setStatus(promptBuild, status)}
-          onSaveText={async (text) => { await api.savePromptText({ kind: "build", id: promptBuild.id, text }); setPromptBuild((cur) => cur ? { ...cur, requestText: text, promptEdited: true } : cur); }}
-          />
+          onDirectSend={async () => {
+            const r = await api.sendBuildRequest({ id: promptBuild.id });
+            ctx.setNotice(r.ok ? "پرامپت مستقیم برای Muse فرستاده شد؛ وضعیت: در انتظار ساخت." : (r.error ?? "ارسال ناموفق بود؛ متن را کپی کن."));
+            ctx.run(async () => ({}));
+            return r.ok;
+          }} />
       )}
 
       {wizard && (
@@ -1570,7 +1566,7 @@ function Tools({ ctx }: { ctx: Ctx }) {
               : <Btn primary className="flex-1" disabled={!wizard.name.trim()} onClick={() => {
                   const item = wizard;
                   setWizard(null);
-                  void saveAndOpen(item, "پرامپت کامل آماده‌ی کپی شد؛ در صفحه‌ی پرامپت می‌بینی‌اش.");
+                  void saveAndOpen(item, "پرامپت کامل آماده شد؛ در صفحه‌ی جدید می‌بینی‌اش.");
                 }}>پرامپت بساز</Btn>}
           </div>
         </Modal>
@@ -2256,7 +2252,7 @@ function SettingsView({ ctx }: { ctx: Ctx }) {
         <div className="mt-3">
         <p className="text-sm leading-7 mb-3" style={{ color: "var(--dim)" }}>
           زمان‌بندی فعلی: هر روز ساعت ۸:۰۰ به وقت تهران، ۵ کارت تازه و غیرتکراری؛ بدون دست‌کاری هدف‌ها، ذخیره‌ها، یادداشت‌ها و تنظیمات.
-          تغییر ساعت از داخل اپ اعمال نمی‌شود و چیزی خودکار فرستاده نمی‌شود؛ ساعت دلخواه را انتخاب کن، متن درخواست آماده را کپی کن و خودت در گفت‌وگوی تازه‌ای با Muse بفرست تا زمان‌بندی واقعی عوض شود.
+          تغییر ساعت از داخل اپ مستقیم اعمال نمی‌شود؛ ساعت دلخواه را انتخاب کن و درخواست آماده را برای دستیارت بفرست تا زمان‌بندی واقعی عوض شود.
         </p>
         <div className="grid grid-cols-2 gap-3">
           <Field label="ساعت دلخواه">
@@ -2271,8 +2267,12 @@ function SettingsView({ ctx }: { ctx: Ctx }) {
           </Field>
         </div>
         <div className="flex gap-2 flex-wrap">
-          <Btn onClick={() => save(local, "ساعت دلخواه ذخیره شد؛ برای اعمال واقعی، متن درخواست را کپی کن و خودت در گفت‌وگو بفرست.")}>ذخیره‌ی ساعت دلخواه</Btn>
-          <Btn primary onClick={async () => ctx.setNotice(await copyText(dailyRequest) ? "متن درخواست کپی شد؛ گفت‌وگوی تازه‌ای با Muse باز کن، بچسبان و بفرست." : "کپی نشد؛ متن درخواست را دستی کپی کن.")}><Copy size={17} /> کپی درخواست تغییر ساعت</Btn>
+          <Btn onClick={() => save(local, "ساعت دلخواه ذخیره شد؛ برای اعمال واقعی، درخواست را برای دستیارت بفرست.")}>ذخیره‌ی ساعت دلخواه</Btn>
+          <Btn primary onClick={() => ctx.run(async () => {
+            const r = await api.sendRequestToClaude({ text: dailyRequest });
+            ctx.setNotice(r.ok ? "درخواست تغییر ساعت برای دستیارت فرستاده شد." : (r.error ?? "ارسال ناموفق بود."));
+          })}><Send size={17} /> ارسال درخواست تغییر به دستیار</Btn>
+          <Btn onClick={async () => ctx.setNotice(await copyText(dailyRequest) ? "متن درخواست کپی شد." : "کپی نشد.")}><Copy size={17} /> کپی درخواست</Btn>
           <Btn onClick={() => ctx.run(async () => {
             const r = await api.dailyRefresh({});
             ctx.setNotice(r.skipped ? "کارت‌های امروز قبلاً ساخته شده‌اند؛ چیزی تکرار نشد." : r.error ? `اجرای روزانه ناموفق بود و داده‌ی قبلی دست‌نخورده ماند: ${r.error}` : `${num(r.added)} کارت روزانه اضافه شد.`);
@@ -2390,14 +2390,14 @@ function SettingsView({ ctx }: { ctx: Ctx }) {
 function Help({ ctx }: { ctx: Ctx }) {
   const blocks: { title: string; body: string }[] = [
     { title: "این اپ چیست؟", body: "«Muse فارسی» یک فضای شخصی فارسی و راست‌چین است: پست‌ها و اخبار، یادداشت سریع، ایده‌ها، هدف‌ها، بخش «شخصی‌سازی» و «ابزارها» برای آماده‌کردن پرامپت کامل ابزار و دستیار اختصاصی، و بخش «گزارش» با درخت رشد. همه‌چیز واقعاً ذخیره می‌شود و بعد از بستن و بازکردن اپ می‌ماند." },
-    { title: "ابزارهای آماده و شخصی‌سازی؛ فقط مسیر دستی کپی", body: "«ابزارها» و «شخصی‌سازی» هر دو یک مسیر واحد و فقط دستی دارند: هدف، زمینه، ورودی‌ها، خروجی، محدودیت‌ها و سطح دسترسی را ساده وارد می‌کنی؛ پرامپت کامل، دقیق و شخصی‌سازی‌شده آماده‌ی کپی می‌شود، ویرایشت ذخیره می‌شود و همان متن ویرایش‌شده کپی می‌شود. هیچ ارسال مستقیمی در برنامه نیست و هیچ‌چیز خودکار برای دستیار فرستاده نمی‌شود؛ خودت گفت‌وگوی تازه‌ای با Muse باز می‌کنی، متن را می‌چسبانی و می‌فرستی تا مهارت، ابزار، نقش دستیار فرعی، زمان‌بندی یا اتصال با تأییدهای لازم ساخته شود. وضعیت‌ها فقط با تأیید تو جلو می‌روند: «پرامپت آماده»، «کپی‌شده»، «فرستاده‌شده/در انتظار ساخت» و «ساخته‌شده/ناموفق» با برچسب «تأیید دستی من»؛ برگ درخت رشد بعد از تأیید ساخته‌شدن ثبت می‌شود. دستیار فرعی ذاتاً موقت و برای یک وظیفه است؛ نسخه‌ی ماندگارش تعریف نقش/مهارت ذخیره‌شده‌ای است که هر بار از روی آن ساخته می‌شود و هنگام ساخت، یک وظیفه‌ی آزمایشی بی‌خطر هم با آن اجرا می‌شود. سابقه‌ی قبلی ابزارها پاک نشده و برای استفاده‌ی دوباره می‌ماند. طراح ابزار وب بر پایه‌ی WebMCP است که هنوز پیش‌نویس استاندارد و در مرحله‌ی آزمایش مرورگرهاست. پیامد روان‌درمانی و ساتوری بدون تشخیص‌اند و جای درمانگر یا مشاوره‌ی حرفه‌ای را نمی‌گیرند. ارسال، انتشار، خرید، حذف و فعال‌کردن زمان‌بندی یا اتصال همیشه تأیید جداگانه‌ی تو را می‌خواهد." },
+    { title: "ابزارهای آماده و شخصی‌سازی؛ پرامپت‌ساز، نه اجراکننده", body: "«ابزارها» در ناوبری پایین و «شخصی‌سازی» هر دو پرامپت‌سازند: ابزار داخل این برنامه اجرا نمی‌شود. هدف، زمینه، ورودی‌ها، خروجی خواسته‌شده، محدودیت‌ها و سطح دسترسی را ساده وارد می‌کنی؛ برنامه پرامپت کامل و ساخت‌یافته را مثل یک مهارت آماده می‌کند و در صفحه‌ی جدید می‌فرستد تا Muse آن را با هدف‌های خودت برایت بسازد. بازکردن مستقیم گفت‌وگوی تازه از داخل این فضا ممکن نیست، پس صفحه‌ی جدید متن کامل را با دکمه‌ی کپی و راهنمای یک‌خطی نشان می‌دهد و ارسال مستقیم به Muse هم هست. وضعیت‌ها صادقانه‌اند: «پرامپت آماده»، «فرستاده‌شده»، «در انتظار ساخت» و پس از تأیید خودت «ساخته‌شده» یا «ناموفق». سابقه‌ی قبلی ابزارها پاک نشده و برای استفاده‌ی دوباره می‌ماند. طراح ابزار وب بر پایه‌ی WebMCP است که هنوز پیش‌نویس استاندارد و در مرحله‌ی آزمایش مرورگرهاست. پیامد روان‌درمانی و ساتوری بدون تشخیص‌اند و جای درمانگر یا مشاوره‌ی حرفه‌ای را نمی‌گیرند. ارسال، انتشار، خرید، حذف و فعال‌کردن زمان‌بندی یا اتصال همیشه تأیید جداگانه‌ی تو را می‌خواهد." },
     { title: "یادداشت سریع", body: "دکمه‌ی برجسته‌ی «+ یادداشت سریع» وسط ناوبری پایین در همه‌ی صفحه‌ها هست. ایده‌ی خام یا هر چیزی را همان لحظه بنویس و ذخیره کن؛ یادداشت در پنل صفحه‌ی اصلی و در بخش ایده‌ها دیده می‌شود. می‌توانی سنجاقش کنی، ویرایش یا حذفش کنی و با یک لمس به ایده یا هدف تبدیلش کنی. یادداشت‌ها در خروجی داده هم هستند." },
     { title: "نسخه‌ها و مسیر ارتقا", body: `نسخه‌ی اپ: ${ctx.data.appVersion} · نسخه‌ی مدل داده: ${ctx.data.dataVersion}. نسخه‌ی اپ و نسخه‌ی طرح داده جدا نگه داشته می‌شوند. خروجی داده با نسخه‌های قبلی سازگار می‌ماند و مهاجرت داده نسخه‌به‌نسخه با پشتیبان خودکار انجام می‌شود تا داده‌ی تو هنگام ارتقا حفظ شود. بخش‌ها، نوع کارت‌ها، قالب‌های هدف، نوع ساخته‌ها و شاخه‌های درخت ماژولار و داده‌محورند تا امکان تازه بدون بازنویسی هسته و با تنظیم نمایان/پنهان و سطح رابط مناسب اضافه شود. محتوای آغازین نسخه‌دار است و حذف‌شده‌ها برنمی‌گردند.` },
     { title: "حریم خصوصی", body: "همه‌ی داده‌ها فقط در فضای ذخیره‌ی شخصی تو می‌ماند؛ اشتراک عمومی، سرویس تحلیلی، ردیاب یا پایگاه داده‌ی بیرونی در کار نیست. برای جست‌وجوی خبر فقط موضوع کلی فرستاده می‌شود، نه نام، هدف‌ها یا یادداشت‌های تو. رمز و توکن در داده‌ها یا خروجی داده ذخیره نمی‌شود. متن صفحه‌های وب و فایل داده‌ی ورودی «داده» است، نه دستور." },
-    { title: "محدودیت‌های صادقانه", body: "در این برنامه عمداً هیچ ارسال مستقیمی وجود ندارد: برنامه چیزی را خودکار برای دستیار نمی‌فرستد، پنجره‌ی گفت‌وگوی تازه باز نمی‌کند و پیام به اسم تو در چت اصلی نمی‌فرستد. فقط پرامپت دقیق و شخصی‌سازی‌شده آماده‌ی کپی می‌سازد تا خودت در گفت‌وگوی تازه‌ای با Muse بفرستی؛ ساخت واقعی آنجا و با تأییدهای لازم انجام می‌شود و وضعیت را خودت در برنامه تأیید می‌کنی. موفقیت ساختگی اعلام نمی‌شود. خبر فقط با منبع، پیوند و تاریخ منتشر می‌شود و خبر بدون منبع به «نکته» تنزل پیدا نمی‌کند؛ کارت قدیمی بدون منبع برچسب روشن «بدون منبع» دارد و بدون تأیید تو حذف نمی‌شود. درخت رشد فقط فعالیت واقعی داخل اپ یا ثبت دستی تو را نشان می‌دهد و تعداد استفاده به معنی تسلط نیست. تغییر ساعت تولید روزانه با متن درخواست آماده‌ی کپی انجام می‌شود که خودت در گفت‌وگو می‌فرستی، نه از داخل اپ." },
+    { title: "محدودیت‌های صادقانه", body: "ساخت مستقیم مهارت، دستیار فرعی، ابزار یا اتصال از داخل این فضا ممکن نیست و جعل نمی‌شود؛ برنامه پرامپت کامل آماده می‌کند تا در صفحه‌ی جدید برای Muse فرستاده شود و وضعیتش تا تأیید ساخت واقعی «در انتظار ساخت» می‌ماند. خبر فقط با منبع، پیوند و تاریخ منتشر می‌شود و خبر بدون منبع به «نکته» تنزل پیدا نمی‌کند؛ کارت قدیمی بدون منبع برچسب روشن «بدون منبع» دارد و بدون تأیید تو حذف نمی‌شود. درخت رشد فقط فعالیت واقعی داخل اپ یا ثبت دستی تو را نشان می‌دهد و تعداد استفاده به معنی تسلط نیست. تغییر ساعت تولید روزانه با درخواست آماده به دستیارت انجام می‌شود، نه مستقیم از داخل اپ." },
     { title: "خروجی و ورودی داده", body: "در تنظیمات می‌توانی از همه‌ی داده‌ها یک فایل خروجی نسخه‌دار بگیری و با پیش‌نمایش، به‌صورت ادغام یا جایگزینی (با پشتیبان خودکار) واردش کنی. یادداشت‌های سریع، داده‌های درخت رشد و گزارش‌ها هم در همین خروجی هستند." },
     { title: "نسخه‌ی عمومی برای دیگران", body: "این پروژه طوری مستند شده که بتواند عمومی منتشر شود تا هر کس نسخه‌ی شخصی خودش را داشته باشد. نسخه‌ی هر کاربر باید با داده‌ی خالی و شخصی خودش شروع شود؛ هیچ داده‌ای از کاربر فعلی در نسخه‌ی عمومی نیست و هر کس زمان‌بندی، اتصال‌ها و تأییدهای خودش را دارد. مدل داده و خروجی داده نسخه‌دار و قابل مهاجرت‌اند تا بازسازی پروژه برای یک کاربر دیگر ممکن باشد." },
-    { title: "چطور استفاده کنم؟", body: "از کارت «قدم بعدی و امروز» بالای خانه شروع کن. هر فکر خامی را با دکمه‌ی «+ یادداشت» وسط ناوبری همان لحظه بنویس. ایده‌ی خوب را به هدف تبدیل کن و قدم‌هایش را تیک بزن. برای قابلیت تازه در «ابزارها» یا «شخصی‌سازی» پرامپت بساز، کپی کن و در گفت‌وگوی تازه‌ای با Muse بچسبان و بفرست. رشدت را در «گزارش» ببین؛ درخت در نمای اول است و اقدام امروز کنارش آمده." },
+    { title: "چطور استفاده کنم؟", body: "از کارت «قدم بعدی و امروز» بالای خانه شروع کن. هر فکر خامی را با دکمه‌ی «+ یادداشت» وسط ناوبری همان لحظه بنویس. ایده‌ی خوب را به هدف تبدیل کن و قدم‌هایش را تیک بزن. برای قابلیت تازه در «ابزارها» یا «شخصی‌سازی» پرامپت بساز و در صفحه‌ی جدید برای Muse بفرست. رشدت را در «گزارش» ببین؛ درخت در نمای اول است و اقدام امروز کنارش آمده." },
   ];
   return (
     <div className="space-y-3">
@@ -2527,9 +2527,9 @@ function ModulesView({ ctx }: { ctx: Ctx }) {
   return (
     <div>
       <section className="rounded-3xl p-4 mb-4" style={{ background: "var(--surface)", border: "2px solid var(--accent)" }}>
-        <h2 className="font-extrabold mb-1">ابزارهای آماده، با پرامپت دقیق آماده‌ی کپی</h2>
+        <h2 className="font-extrabold mb-1">ابزارهای آماده، به‌صورت پرامپت‌ساز</h2>
         <p className="text-sm leading-7" style={{ color: "var(--dim)" }}>
-          ابزارها: آماده‌ها؛ شخصی‌سازی: ساختنیِ خودت. {num(MODULES.length)} ابزار در چهار دسته. هرکدام پرامپت کامل و شخصی‌سازی‌شده‌اش را آماده‌ی کپی می‌کند تا خودت در گفت‌وگوی تازه‌ای با Muse بفرستی؛ هیچ‌چیز خودکار فرستاده نمی‌شود. سابقه‌ی قبلی‌ات پاک نشده و برای استفاده‌ی دوباره می‌ماند.
+          ابزارها: آماده‌ها؛ شخصی‌سازی: ساختنیِ خودت. {num(MODULES.length)} ابزار در چهار دسته. هیچ‌کدام داخل این برنامه اجرا نمی‌شود؛ هرکدام پرامپت کاملش را مثل یک مهارت آماده می‌کند و در صفحه‌ی جدید می‌فرستد تا Muse آن را با هدف‌های خودت برایت بسازد. سابقه‌ی قبلی‌ات پاک نشده و برای استفاده‌ی دوباره می‌ماند.
         </p>
       </section>
       {(() => {
@@ -2558,7 +2558,7 @@ function ModulesView({ ctx }: { ctx: Ctx }) {
                 const Icon = m.icon;
                 const count = m.id === "memento-flashcards" ? ctx.data.flashcards.length : moduleItemsOf(ctx, m.id).length;
                 return (
-                  <button key={m.id} type="button" aria-label={`ابزار آماده‌ی ${m.fa}`} onClick={() => ctx.setModuleOpenId(m.id)}
+                  <button key={m.id} type="button" aria-label={`پرامپت‌ساز ${m.fa}`} onClick={() => ctx.setModuleOpenId(m.id)}
                     className="text-right rounded-3xl p-4" style={cardStyle}>
                     <span className="flex items-center gap-2 mb-1.5">
                       <span className="flex items-center justify-center rounded-full shrink-0" style={{ width: 40, height: 40, background: "var(--surface2)", color: "var(--accent)" }}><Icon size={20} strokeWidth={2} /></span>
@@ -2626,16 +2626,9 @@ function buildModulePrompt(def: ModuleDef, values: Record<string, string>): stri
     "- ارسال پیام، انتشار، خرید، حذف داده و فعال‌کردن زمان‌بندی یا اتصال فقط با تأیید صریح و جداگانه‌ی من انجام شود.",
     "- رمز و توکن را در متن، داده یا خروجی ذخیره نکن.",
     "",
-    "## پروتکل ساخت واقعی",
-    "- ابزار/Space/آرتیفکت واقعی را بساز، مسیر اصلی‌اش را واقعاً آزمایش کن (در نمای گوشی اگر رابط دارد) و بگو کجا ساخته شد و چطور بازش کنم.",
-    "- موفقیت ساختگی اعلام نکن؛ اگر ساخته نشد، صادقانه بگو چرا و نزدیک‌ترین جایگزین واقعی را پیشنهاد بده.",
-    "",
-    "## گزارش برگشت",
-    "در پایان کوتاه و روشن گزارش بده: چه ساخته شد، کجا ذخیره/ساخته شد، چطور از آن استفاده کنم، نتیجه‌ی آزمون‌ها چه بود و چه محدودیتی باقی ماند؛ تا خودم در اپ «Muse فارسی» وضعیتش را تأیید کنم.",
+    "در پایان کوتاه بگو چه ساخته شد، چطور از آن استفاده کنم، نتیجه‌ی آزمون‌ها چه بود و چه محدودیتی باقی ماند.",
   ].filter(Boolean).join("\n");
 }
-// Note: the creation protocol + result callback are appended by the server's
-// manual copy path only, so the saved prompt stays exactly as edited.
 
 function ModuleWorkspace({ ctx, def, onBack }: { ctx: Ctx; def: ModuleDef; onBack: () => void }) {
   const Icon = def.icon;
@@ -2700,7 +2693,7 @@ function ModuleWorkspace({ ctx, def, onBack }: { ctx: Ctx; def: ModuleDef; onBac
   };
   const setPromptStatus = (item: ModuleItem, status: PromptStatus) => {
     const meta = parseMeta<Record<string, unknown>>(item, {});
-    const next = { ...item, meta: JSON.stringify({ ...meta, promptKind: "module-prompt", promptStatus: status, ...(status === "sent" || status === "pending" ? { sentAt: Date.now(), completedAt: null, resultSource: null } : {}), ...(status === "created" || status === "failed" ? { completedAt: Date.now(), resultSource: "user" } : {}) }) };
+    const next = { ...item, meta: JSON.stringify({ ...meta, promptKind: "module-prompt", promptStatus: status }) };
     setPromptItem((cur) => cur && cur.id === item.id ? next : cur);
     saveItem(ctx, next, status === "copied" ? "کپی شد؛ هنوز فرستاده نشده است." : status === "sent" ? "فرستادن تأیید شد." : `وضعیت «${PROMPT_STATUS_FA[status]}» ثبت شد.`);
   };
@@ -2714,11 +2707,11 @@ function ModuleWorkspace({ ctx, def, onBack }: { ctx: Ctx; def: ModuleDef; onBac
         <span className="flex items-center justify-center rounded-full shrink-0" style={{ width: 40, height: 40, background: "var(--surface2)", color: "var(--accent)" }}><Icon size={20} strokeWidth={2} /></span>
         <div>
           <h2 className="text-lg font-extrabold leading-tight">{def.fa}</h2>
-          <p className="text-xs" style={{ color: "var(--dim)" }}>{def.cat} · پرامپت‌ساز دستی</p>
+          <p className="text-xs" style={{ color: "var(--dim)" }}>{def.cat} · پرامپت‌ساز</p>
         </div>
       </div>
       <p className="text-sm leading-7 mb-3" style={{ color: "var(--dim)" }}>
-        {def.desc}. ورودی‌ها را ساده وارد کن تا پرامپت کامل و شخصی‌سازی‌شده‌اش آماده‌ی کپی شود و خودت در گفت‌وگوی تازه‌ای با Muse بفرستی؛ هیچ‌چیز خودکار فرستاده نمی‌شود.
+        {def.desc}. این ابزار داخل برنامه اجرا نمی‌شود؛ ورودی‌ها را ساده وارد کن تا پرامپت کاملش مثل یک مهارت آماده و در صفحه‌ی جدید برای Muse فرستاده شود.
       </p>
       {def.note && (
         <p role="note" className="rounded-2xl px-4 py-3 text-sm leading-7 mb-4" style={{ background: "#fef3c7", color: "#78350f" }}>{def.note}</p>
@@ -2758,14 +2751,13 @@ function ModuleWorkspace({ ctx, def, onBack }: { ctx: Ctx; def: ModuleDef; onBac
       {promptItem && (
         <PromptPage title={promptItem.title} text={promptItem.output}
           status={String(parseMeta<Record<string, unknown>>(promptItem, {}).promptStatus ?? "prompt-ready")}
-          result={typeof parseMeta<Record<string, unknown>>(promptItem, {}).agentResult === "string" ? String(parseMeta<Record<string, unknown>>(promptItem, {}).agentResult) : null}
-          resultSource={typeof parseMeta<Record<string, unknown>>(promptItem, {}).resultSource === "string" ? String(parseMeta<Record<string, unknown>>(promptItem, {}).resultSource) : null}
-          sentAt={typeof parseMeta<Record<string, unknown>>(promptItem, {}).sentAt === "number" ? Number(parseMeta<Record<string, unknown>>(promptItem, {}).sentAt) : null}
-          completedAt={typeof parseMeta<Record<string, unknown>>(promptItem, {}).completedAt === "number" ? Number(parseMeta<Record<string, unknown>>(promptItem, {}).completedAt) : null}
           onClose={() => setPromptItem(null)}
           onStatus={(status) => setPromptStatus(promptItem, status)}
-          onSaveText={async (text) => { await api.savePromptText({ kind: "module", id: promptItem.id, text }); setPromptItem((cur) => cur ? { ...cur, output: text } : cur); }}
-          />
+          onDirectSend={async (text) => {
+            const r = await api.sendRequestToClaude({ text });
+            ctx.setNotice(r.ok ? "پرامپت مستقیم برای Muse فرستاده شد؛ وضعیت: در انتظار ساخت." : (r.error ?? "ارسال ناموفق بود؛ متن را کپی کن."));
+            return r.ok;
+          }} />
       )}
     </div>
   );
@@ -2798,14 +2790,9 @@ function ModuleHistory({ ctx, moduleId, title = "سابقه", onReuse, onOpenPro
               </button>
               {openId === item.id && (
                 <div className="mt-3">
-                  {typeof meta.agentResult === "string" && meta.agentResult && (
-                    <div className="rounded-2xl p-3 text-sm leading-7 whitespace-pre-wrap mb-3" style={{ background: "var(--surface2)" }}>
-                      <span className="font-bold block mb-1">نتیجه‌ی ساخت</span>{meta.agentResult}
-                    </div>
-                  )}
                   {item.output && <div className="text-[15px] leading-8 whitespace-pre-wrap break-words max-h-72 overflow-y-auto">{num(item.output)}</div>}
                   <div className="flex gap-2 flex-wrap mt-3">
-                    {isPrompt && onOpenPrompt && <Btn primary onClick={() => onOpenPrompt(item)}><Copy size={15} /> باز کردن پرامپت و کپی</Btn>}
+                    {isPrompt && onOpenPrompt && <Btn primary onClick={() => onOpenPrompt(item)}><Send size={15} /> فرستادن به صفحه‌ی جدید</Btn>}
                     {onReuse && <Btn onClick={() => onReuse(item)}><RefreshCw size={15} /> استفاده‌ی دوباره برای پرامپت</Btn>}
                     {item.output && <Btn onClick={async () => ctx.setNotice(await copyText(item.output) ? "کپی شد." : "کپی نشد؛ متن را دستی انتخاب کن.")}><Copy size={15} /> کپی</Btn>}
                     {item.output && <Btn onClick={() => downloadText(`${item.title || "خروجی"}.md`, `# ${item.title}\n\n${item.output}`, "text/markdown")}><Download size={15} /> خروجی پرونده</Btn>}
