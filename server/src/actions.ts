@@ -6,9 +6,9 @@ import { defineAction, z, type ActionsModule, type Ctx } from "@hatch/space-sdk"
 import { eq } from "drizzle-orm";
 import * as schema from "./schema";
 import { compareSemver, disconnectedSections, generationCapped, migrateCardFields, migrateGoalFields, reviewSchedule, shouldAutoArchive, UNREAD_CAP } from "./logic";
-import { egressGate, EgressBlocked, logEgress, settleCardBudget, unreadCount, type EgressEntry } from "./egress";
+import { egressGate, settleCardBudget, unreadCount, type EgressEntry } from "./egress";
 
-export const APP_VERSION = "1.13.0";
+export const APP_VERSION = "1.13.1";
 export const DATA_VERSION = 10;
 
 const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
