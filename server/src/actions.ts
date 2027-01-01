@@ -842,25 +842,6 @@ export const Actions = {
     },
   }),
 
-  sendBuildRequest: defineAction({
-    description: "Sends the complete prompt directly to the user's Muse agent and marks it as pending creation.",
-    request: z.object({ id: z.string() }),
-    response: z.object({ ok: z.boolean(), error: z.string().nullable() }),
-    async handler(ctx, args) {
-      const item = (await loadDocs<BuildItem>(ctx, "builds")).find((b) => b.id === args.id);
-      if (!item) return { ok: false, error: "پیش‌نویس پیدا نشد" };
-      const sent = await ctx.agent.spawnTask(
-        `درخواست ساخت از اپ «Muse فارسی» (بخش شخصی‌سازی):\n\n${item.requestText}\n\nوقتی کارت تمام شد یا اگر ممکن نبود، نتیجه را با فراخوانی اکشن buildRequestDone همین اپ ثبت کن: id برابر «${item.id}» و result خلاصه‌ی فارسی نتیجه.`,
-        { expectsAction: "buildRequestDone" },
-      );
-      if (!sent.ok) return { ok: false, error: "ارسال به دستیار ناموفق بود؛ متن درخواست را کپی کن و در گفت‌وگو بفرست." };
-      item.status = "pending";
-      await putDoc(ctx, "builds", item.id, item);
-      ctx.invalidateQueries();
-      return { ok: true, error: null };
-    },
-  }),
-
   setBuildStatus: defineAction({
     description: "Records the honest prompt lifecycle status confirmed by the user: prompt-ready, sent, pending, created or failed.",
     request: z.object({ id: z.string(), status: z.enum(["prompt-ready", "copied", "sent", "pending", "created", "failed", "paused"]) }),
@@ -873,21 +854,6 @@ export const Actions = {
       if (args.status === "created") {
         await recordActivity(ctx, { dedupeKey: `build-created-confirmed:${item.id}`, type: "build-created-confirmed", label: `ساخته‌شدن «${item.name}» تأیید شد`, branch: "ابزارها", leafLabel: item.name, refType: "build", refId: item.id });
       }
-      ctx.invalidateQueries();
-      return { ok: true };
-    },
-  }),
-
-  buildRequestDone: defineAction({
-    description: "Callback from the user's Muse agent reporting the result of a build request.",
-    request: z.object({ id: z.string(), result: z.string().max(2000) }),
-    response: okResponse,
-    async handler(ctx, args) {
-      const item = (await loadDocs<BuildItem>(ctx, "builds")).find((b) => b.id === args.id);
-      if (!item) return { ok: false };
-      item.testResult = `نتیجه‌ی دستیار: ${args.result}`;
-      await putDoc(ctx, "builds", item.id, item);
-      await recordActivity(ctx, { dedupeKey: `build-done:${item.id}:${normKey(args.result).slice(0, 60)}`, type: "build-done", label: `نتیجه‌ی ساخت «${item.name}» ثبت شد`, branch: "ابزارها", leafLabel: item.name, refType: "build", refId: item.id });
       ctx.invalidateQueries();
       return { ok: true };
     },
@@ -912,17 +878,6 @@ export const Actions = {
       await putDoc(ctx, "builds", copy.id, copy);
       ctx.invalidateQueries();
       return { ok: true };
-    },
-  }),
-
-  sendRequestToClaude: defineAction({
-    description: "Sends a ready-made request text (for example changing the daily schedule hour) to the user's Muse agent.",
-    request: z.object({ text: z.string().trim().min(3).max(3000) }),
-    response: z.object({ ok: z.boolean(), error: z.string().nullable() }),
-    async handler(ctx, args) {
-      const sent = await ctx.agent.spawnTask(`درخواست از اپ «Muse فارسی»:\n\n${args.text}`);
-      if (!sent.ok) return { ok: false, error: "ارسال ناموفق بود؛ متن را کپی کن و در گفت‌وگوی دستیار بفرست." };
-      return { ok: true, error: null };
     },
   }),
 

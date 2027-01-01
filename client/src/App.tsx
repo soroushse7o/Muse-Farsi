@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { SafeAreaTopScrim } from "@hatch/space-sdk/client";
 import {
   Archive, ArrowDown, ArrowUp, BarChart3, BookOpen, Bookmark, Bot, Brain, CalendarRange, Check, Copy, Download, EyeOff, FileText, Flower2, Focus, Gift, Globe, GraduationCap, Heart, HeartPulse, HelpCircle, Layers, Leaf, Lightbulb, ListOrdered, Map as MapIcon, Megaphone, MessageSquare, Network, Newspaper, Pencil,
-  Pin, Plus, RefreshCw, Repeat, Rocket, Scale, Search, Send, Settings as SettingsIcon, Sparkles, Sprout, StickyNote, Target, Timer, Trophy,
+  Pin, Plus, RefreshCw, Repeat, Rocket, Scale, Search, Settings as SettingsIcon, Sparkles, Sprout, StickyNote, Target, Timer, Trophy,
   Trash2, Upload, Wand2, Wrench, X
 } from "lucide-react";
 import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
@@ -1236,30 +1236,28 @@ function PromptPage(props: {
   title: string; text: string; status: string;
   onClose: () => void;
   onStatus: (status: PromptStatus) => void;
-  onDirectSend: (text: string) => Promise<boolean>;
 }) {
-  const [sending, setSending] = useState(false);
   const [copyMsg, setCopyMsg] = useState("");
   const [edited, setEdited] = useState(props.text);
   const sensitive = /شماره کارت|کد ملی|رمز عبور|توکن من|PHQ|GAD|نمره‌ی [۰-۹\d]|ایمیل من|شماره تلفن|تشخیص پزشکی/.test(edited);
   return (
     <Modal title={`صفحه‌ی پرامپت: ${props.title}`} onClose={props.onClose}>
       <p className="text-sm leading-7 mb-2">
-        ابزار داخل برنامه اجرا نمی‌شود؛ این پرامپت کامل را برای Muse بفرست تا با هدف‌های خودت بسازدش.
+        ابزار داخل برنامه اجرا نمی‌شود؛ این پرامپت کامل را کپی کن و برای Muse بفرست تا با هدف‌های خودت بسازدش.
       </p>
       <p role="note" className="rounded-2xl px-3 py-2 text-sm leading-6 mb-3" style={{ background: "#fef3c7", color: "#78350f" }}>
-        گفت‌وگوی تازه مستقیم از اینجا باز نمی‌شود: «کپی کن» را بزن و در گفت‌وگوی تازه بچسبان، یا «ارسال مستقیم» را بزن.
+        گفت‌وگوی تازه مستقیم از اینجا باز نمی‌شود؛ فقط «کپی کن» را بزن و در گفت‌وگوی تازه بچسبان و بفرست.
       </p>
       {sensitive && (
         <p role="alert" className="rounded-2xl px-3 py-2 text-sm leading-6 mb-3" style={{ background: "#fee2e2", color: "#7f1d1d" }}>
-          این پرامپت ممکن است داده‌ی حساس داشته باشد؛ پیش از کپی یا ارسال، متن را در «دیدن متن کامل» بررسی و هرچه لازم نیست حذف کن.
+          این پرامپت ممکن است داده‌ی حساس داشته باشد؛ پیش از کپی، متن را در «دیدن متن کامل» بررسی و هرچه لازم نیست حذف کن.
         </p>
       )}
       <p className="text-xs mb-3" style={{ color: "var(--dim)" }}>
-        وضعیت فعلی: <b>{PROMPT_STATUS_FA[props.status] ?? props.status}</b> · فقط همین متن با کپی یا ارسال بیرون می‌رود.
+        وضعیت فعلی: <b>{PROMPT_STATUS_FA[props.status] ?? props.status}</b> · فقط همین متن با کپی بیرون می‌رود.
       </p>
       <details className="mb-3">
-        <summary className="font-bold cursor-pointer py-1 text-sm">دیدن متن کامل و ویرایش پیش از ارسال</summary>
+        <summary className="font-bold cursor-pointer py-1 text-sm">دیدن متن کامل و ویرایش پیش از کپی</summary>
         <textarea aria-label="متن کامل پرامپت، قابل ویرایش" rows={12} value={edited} onChange={(e) => setEdited(e.target.value)}
           className="w-full rounded-2xl p-3 text-sm leading-7 mt-2" style={{ background: "var(--surface2)", color: "var(--text)", border: "1px solid var(--border)" }} />
       </details>
@@ -1271,14 +1269,9 @@ function PromptPage(props: {
             if (ok) props.onStatus("copied");
             setCopyMsg(ok ? "کپی شد. حالا گفت‌وگوی تازه‌ای با Muse باز کن، بچسبان و بفرست؛ بعد اینجا «فرستاده‌شده» را تأیید کن." : "کپی خودکار نشد؛ متن را در «دیدن متن کامل» دستی انتخاب و کپی کن.");
           }}><Copy size={17} /> کپی کن</Btn>
-          <Btn disabled={sending} className="flex-1 min-w-36" onClick={async () => {
-            setSending(true);
-            try { if (await props.onDirectSend(edited)) props.onStatus("pending"); }
-            finally { setSending(false); }
-          }}><Send size={17} /> {sending ? "در حال ارسال…" : "ارسال مستقیم به Muse"}</Btn>
           <Btn label="خروجی پرامپت" onClick={() => downloadText(`${props.title}.md`, edited, "text/markdown")}><Download size={17} /></Btn>
         </div>
-        <p className="text-sm font-bold mt-3 mb-2">بعد از فرستادن، نتیجه چه شد؟</p>
+        <p className="text-sm font-bold mt-3 mb-2">بعد از ارسال دستی، نتیجه چه شد؟</p>
         <div className="flex gap-2 flex-wrap">
           <Chip active={props.status === "sent"} onClick={() => props.onStatus("sent")}>فرستاده‌شده (تأیید من)</Chip>
           <Chip active={props.status === "pending"} onClick={() => props.onStatus("pending")}>در انتظار ساخت</Chip>
@@ -1492,7 +1485,7 @@ function Tools({ ctx }: { ctx: Ctx }) {
               </div>
             )}
             <div className="flex gap-1.5 mt-3 flex-wrap">
-              <Btn primary onClick={() => setPromptBuild(b)}><Send size={17} /> فرستادن به صفحه‌ی جدید</Btn>
+              <Btn primary onClick={() => setPromptBuild(b)}><FileText size={17} /> دیدن پرامپت</Btn>
               <Btn label="ویرایش پرامپت" onClick={() => { setWizard(b); setStep(0); }}><Pencil size={17} /> ویرایش</Btn>
               <Btn onClick={() => ctx.run(() => api.duplicateBuild({ id: b.id }), "پرامپت تکثیر شد.")}>تکثیر</Btn>
               <Btn label="خروجی پرامپت" onClick={() => downloadText(`${b.name}.md`, b.requestText, "text/markdown")}><Download size={17} /></Btn>
@@ -1505,13 +1498,7 @@ function Tools({ ctx }: { ctx: Ctx }) {
       {promptBuild && (
         <PromptPage title={promptBuild.name} text={promptBuild.requestText} status={promptBuild.status}
           onClose={() => setPromptBuild(null)}
-          onStatus={(status) => setStatus(promptBuild, status)}
-          onDirectSend={async () => {
-            const r = await api.sendBuildRequest({ id: promptBuild.id });
-            ctx.setNotice(r.ok ? "پرامپت مستقیم برای Muse فرستاده شد؛ وضعیت: در انتظار ساخت." : (r.error ?? "ارسال ناموفق بود؛ متن را کپی کن."));
-            ctx.run(async () => ({}));
-            return r.ok;
-          }} />
+          onStatus={(status) => setStatus(promptBuild, status)} />
       )}
 
       {wizard && (
@@ -2268,11 +2255,7 @@ function SettingsView({ ctx }: { ctx: Ctx }) {
         </div>
         <div className="flex gap-2 flex-wrap">
           <Btn onClick={() => save(local, "ساعت دلخواه ذخیره شد؛ برای اعمال واقعی، درخواست را برای دستیارت بفرست.")}>ذخیره‌ی ساعت دلخواه</Btn>
-          <Btn primary onClick={() => ctx.run(async () => {
-            const r = await api.sendRequestToClaude({ text: dailyRequest });
-            ctx.setNotice(r.ok ? "درخواست تغییر ساعت برای دستیارت فرستاده شد." : (r.error ?? "ارسال ناموفق بود."));
-          })}><Send size={17} /> ارسال درخواست تغییر به دستیار</Btn>
-          <Btn onClick={async () => ctx.setNotice(await copyText(dailyRequest) ? "متن درخواست کپی شد." : "کپی نشد.")}><Copy size={17} /> کپی درخواست</Btn>
+          <Btn primary onClick={async () => ctx.setNotice(await copyText(dailyRequest) ? "متن درخواست کپی شد؛ خودت در گفت‌وگو بفرست." : "کپی نشد.")}><Copy size={17} /> کپی درخواست تغییر</Btn>
           <Btn onClick={() => ctx.run(async () => {
             const r = await api.dailyRefresh({});
             ctx.setNotice(r.skipped ? "کارت‌های امروز قبلاً ساخته شده‌اند؛ چیزی تکرار نشد." : r.error ? `اجرای روزانه ناموفق بود و داده‌ی قبلی دست‌نخورده ماند: ${r.error}` : `${num(r.added)} کارت روزانه اضافه شد.`);
@@ -2739,7 +2722,7 @@ function ModuleWorkspace({ ctx, def, onBack }: { ctx: Ctx; def: ModuleDef; onBac
         <Btn primary className="w-full" onClick={createPrompt}>
           <Sparkles size={17} /> پرامپت بساز
         </Btn>
-        <p className="text-xs leading-6 mt-2" style={{ color: "var(--dim)" }}>حریم خصوصی: ورودی‌ها فقط در همین برنامه ذخیره می‌شوند و فقط وقتی خودت پرامپت را کپی یا ارسال کنی بیرون می‌روند.</p>
+        <p className="text-xs leading-6 mt-2" style={{ color: "var(--dim)" }}>حریم خصوصی: ورودی‌ها فقط در همین برنامه ذخیره می‌شوند و فقط وقتی خودت پرامپت را کپی کنی بیرون می‌رود.</p>
       </section>
       <ModuleHistory ctx={ctx} moduleId={def.id} title="پرامپت‌ها و سابقه‌ی قبلی"
         onReuse={(item) => {
@@ -2752,12 +2735,7 @@ function ModuleWorkspace({ ctx, def, onBack }: { ctx: Ctx; def: ModuleDef; onBac
         <PromptPage title={promptItem.title} text={promptItem.output}
           status={String(parseMeta<Record<string, unknown>>(promptItem, {}).promptStatus ?? "prompt-ready")}
           onClose={() => setPromptItem(null)}
-          onStatus={(status) => setPromptStatus(promptItem, status)}
-          onDirectSend={async (text) => {
-            const r = await api.sendRequestToClaude({ text });
-            ctx.setNotice(r.ok ? "پرامپت مستقیم برای Muse فرستاده شد؛ وضعیت: در انتظار ساخت." : (r.error ?? "ارسال ناموفق بود؛ متن را کپی کن."));
-            return r.ok;
-          }} />
+          onStatus={(status) => setPromptStatus(promptItem, status)} />
       )}
     </div>
   );
@@ -2792,7 +2770,7 @@ function ModuleHistory({ ctx, moduleId, title = "سابقه", onReuse, onOpenPro
                 <div className="mt-3">
                   {item.output && <div className="text-[15px] leading-8 whitespace-pre-wrap break-words max-h-72 overflow-y-auto">{num(item.output)}</div>}
                   <div className="flex gap-2 flex-wrap mt-3">
-                    {isPrompt && onOpenPrompt && <Btn primary onClick={() => onOpenPrompt(item)}><Send size={15} /> فرستادن به صفحه‌ی جدید</Btn>}
+                    {isPrompt && onOpenPrompt && <Btn primary onClick={() => onOpenPrompt(item)}><FileText size={15} /> دیدن پرامپت</Btn>}
                     {onReuse && <Btn onClick={() => onReuse(item)}><RefreshCw size={15} /> استفاده‌ی دوباره برای پرامپت</Btn>}
                     {item.output && <Btn onClick={async () => ctx.setNotice(await copyText(item.output) ? "کپی شد." : "کپی نشد؛ متن را دستی انتخاب کن.")}><Copy size={15} /> کپی</Btn>}
                     {item.output && <Btn onClick={() => downloadText(`${item.title || "خروجی"}.md`, `# ${item.title}\n\n${item.output}`, "text/markdown")}><Download size={15} /> خروجی پرونده</Btn>}
