@@ -1,14 +1,15 @@
 import { Fragment, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { SafeAreaTopScrim } from "@hatch/space-sdk/client";
+import { SafeAreaTopScrim, bytesToBase64 } from "@hatch/space-sdk/client";
 import {
-  Archive, ArrowDown, ArrowUp, BarChart3, BookOpen, Bookmark, Bot, Brain, CalendarRange, Check, Copy, Download, EyeOff, FileText, Flower2, Focus, Gift, Globe, GraduationCap, Heart, HeartPulse, HelpCircle, Layers, Leaf, Lightbulb, ListOrdered, Map as MapIcon, Megaphone, MessageSquare, Network, Newspaper, Pencil,
+  Archive, ArrowDown, ArrowUp, BarChart3, BookOpen, Bookmark, Bot, Brain, CalendarDays, CalendarRange, Check, Copy, Download, EyeOff, FileText, Flower2, Focus, Gift, Globe, GraduationCap, Heart, HeartPulse, HelpCircle, Layers, Leaf, Lightbulb, ListOrdered, Map as MapIcon, Megaphone, MessageSquare, Network, Newspaper, Pencil,
   Pin, Plus, RefreshCw, Repeat, Rocket, Scale, Search, Settings as SettingsIcon, Sparkles, Sprout, StickyNote, Target, Timer, Trophy,
   Trash2, Upload, Wand2, Wrench, X
 } from "lucide-react";
 import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
 import type { Actions } from "../../server/src/actions";
 import { api, type ApiResponse } from "./api";
+import { Btn, Chip, Modal, Field, Empty, num, jalali, jalaliShort, jalaliToIso, currentJalaliYear, JALALI_MONTHS, setNumerals, jalCal } from "./ui";
 
 const FIELDS = actionFields<typeof Actions>();
 
@@ -34,138 +35,6 @@ const SECTIONS = [
   { id: "status", label: "گزارش", icon: BarChart3 },
 ] as const;
 
-let NUMERALS: "fa" | "latin" = "fa";
-function num(v: number | string): string {
-  const s = String(v);
-  return NUMERALS === "fa" ? s.replace(/[0-9]/g, (d) => "۰۱۲۳۴۵۶۷۸۹"[Number(d)] ?? d) : s;
-}
-function jalali(ts: number): string {
-  return num(new Intl.DateTimeFormat("fa-IR-u-ca-persian", { day: "numeric", month: "long", year: "numeric" }).format(new Date(ts)));
-}
-function jalaliShort(ts: number): string {
-  return num(new Intl.DateTimeFormat("fa-IR-u-ca-persian", { day: "numeric", month: "numeric", year: "numeric" }).format(new Date(ts)));
-}
-// Jalaali <-> Gregorian conversion (standard arithmetic calendar algorithm).
-function jalCal(jy: number) {
-  const breaks = [-61, 9, 38, 199, 426, 686, 756, 818, 1111, 1181, 1210, 1635, 2060, 2097, 2192, 2262, 2324, 2394, 2456, 3178];
-  let leapJ = -14, jp = breaks[0] ?? -61, jump = 0;
-  for (let i = 1; i < breaks.length; i++) {
-    const jm = breaks[i] ?? 0; jump = jm - jp;
-    if (jy < jm) break;
-    leapJ += Math.floor(jump / 33) * 8 + Math.floor((jump % 33) / 4); jp = jm;
-  }
-  let n = jy - jp;
-  leapJ += Math.floor(n / 33) * 8 + Math.floor(((n % 33) + 3) / 4);
-  if (jump % 33 === 4 && jump - n === 4) leapJ += 1;
-  const leapG = Math.floor((jy + 621) / 4) - Math.floor(((Math.floor((jy + 621) / 100) + 1) * 3) / 4) - 150;
-  const march = 20 + leapJ - leapG;
-  if (jump - n < 6) n = n - jump + Math.floor((jump + 4) / 33) * 33;
-  let leap = ((n + 1) % 33 - 1) % 4;
-  if (leap === -1) leap = 4;
-  return { leap, gy: jy + 621, march };
-}
-function j2d(jy: number, jm: number, jd: number): number {
-  const r = jalCal(jy);
-  return g2d(r.gy, 3, r.march) + (jm - 1) * 31 - Math.floor(jm / 7) * (jm - 7) + jd - 1;
-}
-function g2d(gy: number, gm: number, gd: number): number {
-  let d = Math.floor(((gy + Math.floor((gm - 8) / 6) + 100100) * 1461) / 4)
-    + Math.floor((153 * ((gm + 9) % 12) + 2) / 5) + gd - 34840408;
-  d = d - Math.floor((Math.floor((gy + 100100 + Math.floor((gm - 8) / 6)) / 100) * 3) / 4) + 752;
-  return d;
-}
-function d2g(jdn: number) {
-  let j = 4 * jdn + 139361631;
-  j += Math.floor((Math.floor((4 * jdn + 183187720) / 146097) * 3) / 4) * 4 - 3908;
-  const i = Math.floor(((j % 1461) / 4) * 5) + 308;
-  const gd = Math.floor((i % 153) / 5) + 1;
-  const gm = (Math.floor(i / 153) % 12) + 1;
-  const gy = Math.floor(j / 1461) - 100100 + Math.floor((8 - gm) / 6);
-  return { gy, gm, gd };
-}
-function jalaliToIso(jy: number, jm: number, jd: number): string {
-  const { gy, gm, gd } = d2g(j2d(jy, jm, jd));
-  return `${gy}-${String(gm).padStart(2, "0")}-${String(gd).padStart(2, "0")}`;
-}
-const JALALI_MONTHS = ["فروردین", "اردیبهشت", "خرداد", "تیر", "مرداد", "شهریور", "مهر", "آبان", "آذر", "دی", "بهمن", "اسفند"];
-function currentJalaliYear(): number {
-  const parts = new Intl.DateTimeFormat("en-u-ca-persian", { year: "numeric" }).format(new Date());
-  return parseInt(parts.replace(/[^0-9]/g, ""), 10) || 1405;
-}
-
-function Btn(props: { children: ReactNode; onClick?: () => void; primary?: boolean; danger?: boolean; label?: string; disabled?: boolean; className?: string; expanded?: boolean }) {
-  return (
-    <button type="button" aria-label={props.label} aria-expanded={props.expanded} disabled={props.disabled} onClick={props.onClick}
-      className={`inline-flex items-center justify-center gap-1.5 rounded-xl px-3.5 py-2 text-sm font-medium transition ${props.className ?? ""}`}
-      style={props.primary
-        ? { background: "var(--accent)", color: "var(--on-accent)" }
-        : props.danger
-          ? { background: "transparent", color: "#dc2626", border: "1px solid var(--border)" }
-          : { background: "var(--surface2)", color: "var(--text)", border: "1px solid var(--border)" }}>
-      {props.children}
-    </button>
-  );
-}
-function Chip(props: { children: ReactNode; active?: boolean; onClick?: () => void; label?: string }) {
-  return (
-    <button type="button" aria-label={props.label} onClick={props.onClick}
-      className="rounded-full px-3 py-1.5 text-sm whitespace-nowrap"
-      style={props.active
-        ? { background: "var(--accent)", color: "var(--on-accent)" }
-        : { background: "var(--surface)", color: "var(--dim)", border: "1px solid var(--border)" }}>
-      {props.children}
-    </button>
-  );
-}
-function Modal(props: { title: string; onClose: () => void; children: ReactNode }) {
-  const boxRef = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const prev = document.activeElement as HTMLElement | null;
-    const box = boxRef.current;
-    const focusables = () => Array.from(box?.querySelectorAll<HTMLElement>("button, input, textarea, select, a[href], summary") ?? []).filter((el) => !el.hasAttribute("disabled"));
-    focusables()[0]?.focus();
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") { e.preventDefault(); props.onClose(); }
-      if (e.key === "Tab") {
-        const list = focusables(); if (!list.length) return;
-        const first = list[0]; const last = list[list.length - 1];
-        if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last?.focus(); }
-        else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first?.focus(); }
-      }
-    };
-    document.addEventListener("keydown", onKey);
-    return () => { document.removeEventListener("keydown", onKey); prev?.focus?.(); };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-  return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-3 pb-24 sm:p-4" style={{ background: "rgba(0,0,0,.45)" }} role="dialog" aria-modal="true" aria-label={props.title}>
-      <div ref={boxRef} className="w-full max-w-lg max-h-[78dvh] overflow-y-auto rounded-3xl p-5" style={{ background: "var(--surface)" }}>
-        <div className="flex items-center justify-between mb-4">
-          <h2 className="text-lg font-bold">{props.title}</h2>
-          <button type="button" aria-label="بستن" onClick={props.onClose} className="p-2 rounded-full" style={{ background: "var(--surface2)" }}><X size={20} /></button>
-        </div>
-        {props.children}
-      </div>
-    </div>
-  );
-}
-function Field(props: { label: string; children: ReactNode }) {
-  return (
-    <label className="block mb-3">
-      <span className="block text-sm font-medium mb-1.5">{props.label}</span>
-      {props.children}
-    </label>
-  );
-}
-function Empty(props: { text: string; hint?: string }) {
-  return (
-    <div className="text-center py-12 px-4">
-      <Leaf className="mx-auto mb-3" size={36} style={{ color: "var(--accent)" }} />
-      <p className="font-medium">{props.text}</p>
-      {props.hint && <p className="text-sm mt-1" style={{ color: "var(--dim)" }}>{props.hint}</p>}
-    </div>
-  );
-}
 function downloadText(filename: string, text: string, type = "application/json") {
   const url = URL.createObjectURL(new Blob([text], { type }));
   const a = document.createElement("a");
@@ -209,7 +78,7 @@ export function App() {
   );
   const data = state.data;
   const s = data.settings;
-  NUMERALS = s.numerals;
+  setNumerals(s.numerals);
   const current = section ?? (s.visibleSections.includes(s.startSection) ? s.startSection : "feed");
   const dark = s.theme === "dark";
   const custom = s.theme === "custom";
@@ -268,7 +137,15 @@ export function App() {
               نسخه‌ی فعلی تو {num(data.appVersion)} است. به‌روزرسانی درجا انجام می‌شود: بدون نصب از اول و با حفظ همه‌ی داده‌ها، تنظیمات و زمان‌بندی‌ها.
             </p>
             <div className="flex gap-2 flex-wrap mt-3">
-              <Btn primary onClick={() => setUpdatePromptOpen(true)}><Sparkles size={17} /> به‌روزرسانی درجا</Btn>
+              <Btn primary onClick={async () => {
+                const text = ctx.s.updatePrompt.version === data.update.latestVersion && ctx.s.updatePrompt.text
+                  ? ctx.s.updatePrompt.text : updatePromptText(ctx);
+                const ok = await copyText(text);
+                if (ok) await api.saveUpdatePrompt({ version: data.update.latestVersion ?? "", text, status: "copied" });
+                setNotice(ok ? "پرامپت به‌روزرسانی کپی شد؛ در گفت‌وگوی تازه با Muse بچسبان و بفرست." : "کپی خودکار نشد؛ از «دیدن تغییرات نسخه» صفحه‌ی پرامپت را باز کن.");
+                invalidate();
+              }}><Copy size={17} /> کپی پرامپت به‌روزرسانی</Btn>
+              <Btn onClick={() => setUpdatePromptOpen(true)}><Sparkles size={17} /> به‌روزرسانی درجا</Btn>
               <Btn onClick={() => goSection("settings")}>دیدن تغییرات نسخه</Btn>
               <Btn onClick={() => ctx.run(() => api.dismissUpdate({ version: data.update.latestVersion ?? "" }), "یادآوری این نسخه کنار گذاشته شد؛ در تنظیمات هر وقت خواستی هست.")}>بعداً</Btn>
             </div>
@@ -468,10 +345,27 @@ const BRANCH_COLORS: { node: string; label: string }[] = [
 function branchColor(i: number): { node: string; label: string } {
   return BRANCH_COLORS[i % BRANCH_COLORS.length] as { node: string; label: string };
 }
+// Evidence-based growth: leaves alone never make a branch «پربار».
+// Completed goal steps, flashcard reviews, self-assessment and recency
+// all count, and the reasons are shown to the user.
+type BranchEvidence = { leaves: number; completedSteps: number; reviews: number; selfAssessed: number; recent: boolean };
+function branchScore(ev: BranchEvidence): { score: number; stage: string; pct: number; reasons: string[] } {
+  const reasons: string[] = [];
+  let score = Math.min(ev.leaves, 8);
+  if (ev.leaves) reasons.push(`${num(ev.leaves)} برگ واقعی`);
+  score += Math.min(ev.completedSteps * 2, 10);
+  if (ev.completedSteps) reasons.push(`${num(ev.completedSteps)} قدم هدف انجام‌شده`);
+  score += Math.min(Math.floor(ev.reviews / 5), 6);
+  if (ev.reviews) reasons.push(`${num(ev.reviews)} مرور فلش‌کارت`);
+  score += Math.min(ev.selfAssessed * 2, 4);
+  if (ev.selfAssessed) reasons.push("خودارزیابی ثبت‌شده");
+  if (ev.recent) { score += 2; reasons.push("فعالیت تازه"); }
+  const stage = score >= 16 ? "پربار" : score >= 6 ? "در حال رشد" : "جوانه";
+  return { score, stage, pct: Math.min(100, Math.round((score / 16) * 100)), reasons };
+}
 function stageProgress(leafCount: number): { pct: number; next: string } {
-  if (leafCount >= 8) return { pct: 100, next: "پربار شده است" };
-  if (leafCount >= 3) return { pct: Math.round(((leafCount - 3) / 5) * 100), next: `${num(8 - leafCount)} برگ تا «پربار»` };
-  return { pct: Math.round((leafCount / 3) * 100), next: `${num(3 - leafCount)} برگ تا «در حال رشد»` };
+  const r = branchScore({ leaves: leafCount, completedSteps: 0, reviews: 0, selfAssessed: 0, recent: false });
+  return { pct: r.pct, next: r.stage === "پربار" ? "پربار شده است" : "مرحله از شواهد واقعی می‌آید: قدم انجام‌شده، مرور و فعالیت تازه" };
 }
 type Palette = { name: string; accent: string; accent2: string; bgColor: string; surfaceColor: string; textColor: string };
 // Preset palettes built from established design-system scales (Tailwind
@@ -577,16 +471,15 @@ function PaletteEditor(props: { value: Palette; onChange: (p: Palette) => void; 
 function Onboarding({ ctx }: { ctx: Ctx }) {
   const [name, setName] = useState(ctx.s.name);
   const [interests, setInterests] = useState<string[]>(ctx.s.interests);
-  const [palette, setPalette] = useState<Palette>({ ...DEFAULT_PALETTE, accent: ctx.s.accent });
   const save = (skip: boolean) => ctx.run(
     () => api.saveSettings({ settings: skip
       ? { ...ctx.s, onboarded: true }
-      : { ...ctx.s, name, interests, theme: "custom", accent: palette.accent, accent2: palette.accent2, bgColor: palette.bgColor, surfaceColor: palette.surfaceColor, textColor: palette.textColor, onboarded: true } }),
+      : { ...ctx.s, name, interests, onboarded: true } }),
     skip ? undefined : "خوش آمدی! همه‌چیز آماده است.",
   );
   return (
     <Modal title="خوش آمدی به Muse فارسی" onClose={() => save(true)}>
-      <p className="text-sm mb-4 leading-7" style={{ color: "var(--dim)" }}>فقط سه قدم کوتاه: اسمت، علاقه‌هایت و رنگ دلخواهت. بقیه را بعداً در تنظیمات کامل کن.</p>
+      <p className="text-sm mb-4 leading-7" style={{ color: "var(--dim)" }}>فقط دو قدم کوتاه: اسمت و علاقه‌هایت. رنگ و بقیه‌ی تنظیمات را بعداً هر وقت خواستی عوض کن.</p>
       <Field label="۱) اسمت (اختیاری)"><input aria-label="نام" value={name} onChange={(e) => setName(e.target.value)} placeholder="نام تو" /></Field>
       <Field label="۲) به چه چیزهایی علاقه داری؟">
         <div className="flex gap-2 flex-wrap">
@@ -594,9 +487,6 @@ function Onboarding({ ctx }: { ctx: Ctx }) {
             <Chip key={x} active={interests.includes(x)} onClick={() => setInterests(interests.includes(x) ? interests.filter((i) => i !== x) : [...interests, x])}>{x}</Chip>
           ))}
         </div>
-      </Field>
-      <Field label="۳) رنگ و ظاهر دلخواهت">
-        <PaletteEditor compact value={palette} onChange={setPalette} />
       </Field>
       <div className="flex gap-2 mt-5">
         <Btn primary className="flex-1" onClick={() => save(false)}>شروع کنیم</Btn>
@@ -632,54 +522,162 @@ const QUESTIONS = [
   { topic: "رشد شخصی", q: "دوست داری کارت‌ها بیشتر چه حسی داشته باشند؟", options: ["عملی و قدم‌به‌قدم", "الهام‌بخش", "کوتاه و سریع"] },
 ];
 
-function TodayCard({ ctx }: { ctx: Ctx }) {
-  const due = ctx.data.flashcards.filter((c) => c.dueAt <= Date.now()).length;
-  const examItem = ctx.data.moduleItems.find((x) => x.moduleId === "exam-plan");
-  const examMeta = parseMeta<{ plan?: { date: number; label: string; done: boolean }[] }>(examItem, {});
-  const todayStart = new Date(); todayStart.setHours(0, 0, 0, 0);
-  const examToday = (examMeta.plan ?? []).find((x) => !x.done && x.date <= todayStart.getTime() + 86399999);
-  const goal = ctx.data.goals.find((g) => g.status === "active" && !g.title.startsWith("نمونه:") && g.steps.some((x) => !x.done));
-  const examDateField = examItem?.fields["تاریخ امتحان (شمسی)"] ?? "";
-  const examParts = examDateField.split("/").map(Number);
-  const examDays = examParts.length === 3 && examParts.every((x) => x > 0)
-    ? Math.round((new Date(jalaliToIso(examParts[0] ?? 1405, examParts[1] ?? 1, examParts[2] ?? 1)).getTime() - todayStart.getTime()) / 864e5)
-    : null;
-  const nextStep = goal?.steps.find((x) => !x.done);
-  const latestWork = ctx.data.moduleItems[0] ?? null;
-  const latestPrompt = ctx.data.builds.find((b) => ["prompt-ready", "sent", "pending", "draft"].includes(b.status)) ?? null;
-  const rows: { label: string; action: string; onClick: () => void }[] = [];
-  if (due) rows.push({ label: `${num(due)} فلش‌کارت موعد مرورش رسیده`, action: "پرامپت مرور را آماده کن", onClick: () => ctx.openModule("memento-flashcards") });
-  if (examToday) rows.push({ label: `تکلیف امروز امتحان: ${examToday.label}`, action: "برنامه را ادامه بده", onClick: () => ctx.openModule("exam-plan") });
-  else if (examDays !== null && examDays >= 0) rows.push({ label: examDays === 0 ? "امتحان امروز است" : `${num(examDays)} روز تا امتحان مانده`, action: "برنامه‌ی امتحان", onClick: () => ctx.openModule("exam-plan") });
-  if (goal && nextStep) rows.push({ label: `قدم بعدی «${goal.title}»: ${nextStep.title}`, action: "به هدف برو", onClick: () => ctx.go("goals") });
-  if (latestPrompt) rows.push({ label: `پرامپت «${latestPrompt.name}» هنوز به سرانجام نرسیده`, action: "ادامه بده", onClick: () => ctx.go("tools") });
-  else if (latestWork) rows.push({ label: `ادامه‌ی کار قبلی: ${latestWork.title || "بدون عنوان"}`, action: "بازش کن", onClick: () => ctx.openModule(latestWork.moduleId) });
+function FlashcardReview({ ctx, onClose }: { ctx: Ctx; onClose: () => void }) {
+  const due = ctx.data.flashcards.filter((c) => c.dueAt <= Date.now());
+  const [idx, setIdx] = useState(0);
+  const [shown, setShown] = useState(false);
+  const [doneCount, setDoneCount] = useState(0);
+  const card = due[idx];
+  const grade = async (g: "again" | "hard" | "good" | "easy") => {
+    if (!card) return;
+    await api.reviewFlashcard({ id: card.id, grade: g });
+    setDoneCount(doneCount + 1);
+    setShown(false);
+    setIdx(idx + 1);
+    ctx.run(async () => ({}));
+  };
   return (
-    <section aria-label="قدم بعدی و امروز" className="rounded-3xl p-4 mb-4" style={{ background: "var(--surface)", border: "2px solid var(--accent)" }}>
-      <h2 className="font-extrabold mb-1">قدم بعدی و امروز</h2>
-      {rows.length ? (
-        <div className="space-y-2 mt-2">
-          {rows.slice(0, 4).map((r, i) => i === 0 ? (
-            <div key={i} className="flex items-center justify-between gap-2 rounded-2xl px-3 py-2.5" style={{ background: "var(--surface2)" }}>
-              <span className="text-[15px] leading-6 font-medium">{r.label}</span>
-              <Btn primary className="shrink-0" onClick={r.onClick}>{r.action}</Btn>
-            </div>
-          ) : (
-            <button key={i} type="button" onClick={r.onClick} className="w-full text-right text-sm leading-6 px-3 py-1 underline-offset-4 hover:underline" style={{ color: "var(--dim)" }}>
-              {r.label} — {r.action}
-            </button>
-          ))}
+    <Modal title="مرور فلش‌کارت" onClose={onClose}>
+      {!card ? (
+        <div className="text-center py-6">
+          <p className="font-bold mb-2">{doneCount ? `${num(doneCount)} کارت مرور شد؛ آفرین!` : "کارتی برای مرور نیست."}</p>
+          <p className="text-sm mb-4" style={{ color: "var(--dim)" }}>موعد کارت‌های بعدی خودکار جلو می‌رود؛ دوباره لازم نیست چیزی را دستی تنظیم کنی.</p>
+          <Btn primary onClick={onClose}>تمام</Btn>
         </div>
       ) : (
         <div>
-          <p className="text-sm leading-7" style={{ color: "var(--dim)" }}>برای امروز قدم ثبت‌شده‌ای نداری. اولین قدم را همین حالا انتخاب کن:</p>
+          <p className="text-xs mb-2" style={{ color: "var(--dim)" }}>دسته: {card.deck} · کارت {num(idx + 1)} از {num(due.length)}</p>
+          <div className="rounded-3xl p-5 mb-4 text-center" style={{ background: "var(--surface2)" }}>
+            <p className="text-lg font-bold leading-8">{card.front}</p>
+            {shown && <p className="mt-4 pt-4 leading-8" style={{ borderTop: "1px solid var(--border)" }}>{card.back}</p>}
+          </div>
+          {!shown ? (
+            <Btn primary className="w-full" onClick={() => setShown(true)}>نمایش پاسخ</Btn>
+          ) : (
+            <div>
+              <p className="text-sm font-bold mb-2">چقدر یادت بود؟</p>
+              <div className="grid grid-cols-4 gap-2">
+                <Btn danger onClick={() => grade("again")}>دوباره</Btn>
+                <Btn onClick={() => grade("hard")}>سخت</Btn>
+                <Btn primary onClick={() => grade("good")}>خوب</Btn>
+                <Btn onClick={() => grade("easy")}>آسان</Btn>
+              </div>
+              <p className="text-xs mt-2" style={{ color: "var(--dim)" }}>«دوباره» یعنی چند دقیقه‌ی دیگر، «آسان» یعنی چند روز دیگر دوباره می‌بینی‌اش.</p>
+            </div>
+          )}
+        </div>
+      )}
+    </Modal>
+  );
+}
+
+function StatusLine({ ctx }: { ctx: Ctx }) {
+  const exceptions: string[] = [];
+  if (ctx.s.syncPaused) exceptions.push("همگام‌سازی کاملاً متوقف است");
+  else {
+    if (!ctx.s.syncConnections.feed) exceptions.push("Feed قطع است");
+    if (!ctx.s.syncConnections.goals) exceptions.push("هدف‌ها قطع است");
+    if (!ctx.s.syncConnections.ideas) exceptions.push("ایده‌ها قطع است");
+  }
+  if (ctx.data.sync.lastError) exceptions.push("آخرین همگام‌سازی خطا داشت");
+  if (ctx.data.update.error) exceptions.push("بررسی به‌روزرسانی خطا داد");
+  const unread = ctx.data.cards.filter((c) => !c.readAt && !c.archivedAt && !c.hidden).length;
+  if (unread >= 9) exceptions.push("کارت خوانده‌نشده به سقف رسیده؛ تولید تازه متوقف است");
+  return (
+    <p role="status" className="text-sm rounded-2xl px-3 py-2 mb-4" style={{ background: "var(--surface2)", color: exceptions.length ? "var(--text)" : "var(--dim)" }}>
+      {exceptions.length ? exceptions.join(" · ") : "همه‌چیز به‌روز است ✓"}
+    </p>
+  );
+}
+
+function TodayCard({ ctx }: { ctx: Ctx }) {
+  const [reviewOpen, setReviewOpen] = useState(false);
+  const [skipped, setSkipped] = useState<string[]>([]);
+  const due = ctx.data.flashcards.filter((c) => c.dueAt <= Date.now());
+  const todayIso = new Date().toISOString().slice(0, 10);
+  const activeGoals = ctx.data.goals.filter((g) => g.status === "active" && !g.title.startsWith("نمونه:"));
+  // Weekly focus goal wins; otherwise nearest deadline; never just first.
+  const goal = activeGoals.find((g) => g.id === ctx.s.weeklyGoalId && g.steps.some((x) => !x.done))
+    ?? [...activeGoals].filter((g) => g.steps.some((x) => !x.done))
+      .sort((a, b) => (a.targetIso ?? "9999").localeCompare(b.targetIso ?? "9999"))[0];
+  const nextStep = goal?.steps.find((x) => !x.done);
+  const todaySession = activeGoals.flatMap((g) => (g.plan?.sessions ?? [])
+    .filter((x) => !x.done && x.dateIso <= todayIso)
+    .map((x) => ({ goal: g, session: x })))[0];
+  const latestPrompt = ctx.data.builds.find((b) => ["prompt-ready", "sent", "pending", "draft"].includes(b.status)) ?? null;
+
+  type Action = { id: string; label: string; primary: string; onPrimary: () => void };
+  const actions: Action[] = [];
+  if (todaySession) actions.push({
+    id: `session-${todaySession.session.id}`,
+    label: `جلسه‌ی امروز «${todaySession.goal.title}»: ${todaySession.session.title} (${num(todaySession.goal.plan?.dailyMinutes ?? 0)} دقیقه)`,
+    primary: "انجام شد",
+    onPrimary: () => ctx.run(() => api.saveGoal({ goal: { ...todaySession.goal, plan: todaySession.goal.plan ? { ...todaySession.goal.plan, sessions: todaySession.goal.plan.sessions.map((x) => x.id === todaySession.session.id ? { ...x, done: true } : x) } : null } }), "جلسه‌ی امروز انجام شد؛ آفرین!"),
+  });
+  if (goal && nextStep) actions.push({
+    id: `step-${nextStep.id}`,
+    label: `قدم بعدی «${goal.title}»: ${nextStep.title}`,
+    primary: "انجام شد",
+    onPrimary: () => ctx.run(() => api.saveGoal({ goal: { ...goal, steps: goal.steps.map((x) => x.id === nextStep.id ? { ...x, done: true } : x) } }), "قدم انجام شد؛ آفرین!"),
+  });
+  if (due.length) actions.push({
+    id: "flashcards",
+    label: `${num(due.length)} فلش‌کارت موعد مرورش رسیده`,
+    primary: "مرور کن",
+    onPrimary: () => setReviewOpen(true),
+  });
+  if (latestPrompt) actions.push({
+    id: `prompt-${latestPrompt.id}`,
+    label: `پرامپت «${latestPrompt.name}» هنوز به سرانجام نرسیده`,
+    primary: "ادامه بده",
+    onPrimary: () => ctx.go("tools"),
+  });
+  const visible = actions.filter((a) => !skipped.includes(a.id));
+  const main = visible[0];
+  const rest = visible.slice(1);
+  return (
+    <section aria-label="قدم بعدی و امروز" className="rounded-3xl p-4 mb-4" style={{ background: "var(--surface)", border: "2px solid var(--accent)" }}>
+      <h2 className="font-extrabold mb-1">۳ دقیقه‌ی امروز</h2>
+      {main ? (
+        <div>
+          <p className="text-[15px] leading-7 font-medium rounded-2xl px-3 py-3" style={{ background: "var(--surface2)" }}>{main.label}</p>
+          <div className="flex gap-2 mt-3">
+            <Btn primary className="flex-1" onClick={main.onPrimary}><Check size={17} /> {main.primary}</Btn>
+            <Btn onClick={() => setSkipped([...skipped, main.id])}>امروز نه</Btn>
+          </div>
+          {rest.length > 0 && (
+            <details className="mt-3">
+              <summary className="text-sm cursor-pointer py-1" style={{ color: "var(--dim)" }}>بقیه‌ی امروز ({num(rest.length)})</summary>
+              <div className="space-y-1 mt-1">
+                {rest.map((r) => (
+                  <button key={r.id} type="button" onClick={r.onPrimary} className="w-full text-right text-sm leading-6 px-2 py-1.5 underline-offset-4 hover:underline" style={{ color: "var(--dim)" }}>
+                    {r.label} — {r.primary}
+                  </button>
+                ))}
+              </div>
+            </details>
+          )}
+        </div>
+      ) : (
+        <div>
+          <p className="text-sm leading-7" style={{ color: "var(--dim)" }}>برای امروز چیزی نمانده؛ یا همه انجام شده یا امروز نه گفته‌ای. یک فکر خام بنویس یا هدف تازه بساز:</p>
           <div className="flex gap-2 flex-wrap mt-2">
             <Btn primary onClick={ctx.openQuickNote}><Plus size={17} /> یادداشت سریع بنویس</Btn>
             <Btn onClick={() => ctx.go("goals")}>یک هدف بساز</Btn>
-            <Btn onClick={() => ctx.go("modules")}>از ابزارها پرامپت بساز</Btn>
           </div>
         </div>
       )}
+      {activeGoals.length > 1 && (
+        <div className="mt-3">
+          <label className="text-xs font-bold" htmlFor="weekly-goal">هدف این هفته</label>
+          <select id="weekly-goal" aria-label="هدف این هفته" className="mt-1" value={ctx.s.weeklyGoalId ?? ""}
+            onChange={(e) => ctx.run(() => api.saveSettings({ settings: { ...ctx.s, weeklyGoalId: e.target.value || null } }), "هدف این هفته انتخاب شد.")}>
+            <option value="">خودکار: نزدیک‌ترین مهلت</option>
+            {activeGoals.map((g) => <option key={g.id} value={g.id}>{g.title}</option>)}
+          </select>
+        </div>
+      )}
+      {reviewOpen && <FlashcardReview ctx={ctx} onClose={() => setReviewOpen(false)} />}
     </section>
   );
 }
@@ -749,7 +747,7 @@ function SyncPanel({ ctx }: { ctx: Ctx }) {
 
 // ---- منابع و همگام‌سازی: اتصال بخش‌های Muse + منابع شخصی ----
 const SOURCE_TYPE_FA: Record<string, string> = {
-  website: "وب‌سایت", rss: "خوراک RSS", topic: "موضوع/کلیدواژه", manual: "دستی",
+  website: "وب‌سایت", rss: "جست‌وجو در سایت (RSS)", topic: "موضوع/کلیدواژه", manual: "دستی",
 };
 
 function ConnectionsPanel({ ctx }: { ctx: Ctx }) {
@@ -867,7 +865,7 @@ function SourcesPanel({ ctx }: { ctx: Ctx }) {
       </p>
       {sources.length === 0 && !editing && (
         <p className="text-sm leading-7 rounded-2xl p-3 mb-3" style={{ background: "var(--surface2)" }}>
-          هنوز منبع شخصی‌ای نداری. مثال: وب‌سایت خبری مورد علاقه‌ات، خوراک RSS یک وبلاگ، موضوع «هوش مصنوعی در پزشکی»،
+          هنوز منبع شخصی‌ای نداری. مثال: وب‌سایت خبری مورد علاقه‌ات، پیوند خوراک یک وبلاگ، موضوع «هوش مصنوعی در پزشکی»،
           یا منبع دستی «یادداشت‌های خودم» برای کارت‌هایی که خودت می‌نویسی.
         </p>
       )}
@@ -900,6 +898,14 @@ function SourcesPanel({ ctx }: { ctx: Ctx }) {
                 onConfirm={() => ctx.run(() => api.deleteSource({ id: src.id }), "منبع حذف شد؛ کارت‌های قبلی‌اش با نشان منبع شخصی می‌مانند.")}>
                 حذف منبع
               </ConfirmBtn>
+              <ConfirmBtn label={`حذف منبع ${src.name} و کارت‌هایش`} confirmLabel="بله، منبع و کارت‌هایش حذف شوند"
+                onConfirm={async () => {
+                  const r = await api.deleteSource({ id: src.id, deleteCards: true });
+                  ctx.setNotice(`منبع و ${num(r.deletedCards)} کارت آن حذف شد.`);
+                  ctx.run(async () => ({}));
+                }}>
+                حذف منبع و کارت‌هایش
+              </ConfirmBtn>
             </div>
             {manualFor?.id === src.id && (
               <div className="mt-3 rounded-2xl p-3" style={{ background: "var(--surface)", border: "1px solid var(--border)" }}>
@@ -930,7 +936,7 @@ function SourcesPanel({ ctx }: { ctx: Ctx }) {
             </div>
           </Field>
           {(form.type === "website" || form.type === "rss") && (
-            <Field label={form.type === "rss" ? "پیوند خوراک RSS" : "پیوند وب‌سایت"}>
+            <Field label={form.type === "rss" ? "پیوند خوراک سایت (RSS)؛ اگر نمی‌دانی چیست، «موضوع/کلیدواژه» را انتخاب کن" : "پیوند وب‌سایت"}>
               <input {...FIELDS.saveSource.url} aria-label="پیوند منبع" dir="ltr" className="ltr" placeholder="https://example.com" value={form.url} onChange={(e) => setForm({ ...form, url: e.target.value })} />
             </Field>
           )}
@@ -1080,6 +1086,7 @@ function Feed({ ctx }: { ctx: Ctx }) {
   const quarantined = ctx.data.cards.filter((c) => !c.hidden && !c.sourceUrl && claimLike(c));
   const cards = ctx.data.cards.filter((c) =>
     (c.sourceUrl || !claimLike(c) || showHidden)
+    && !c.archivedAt
     && (showHidden ? c.hidden : !c.hidden)
     && (!savedOnly || c.saved)
     && (kind === "همه" || c.kind === kind)
@@ -1091,7 +1098,7 @@ function Feed({ ctx }: { ctx: Ctx }) {
     setGenerating(true);
     try {
       const r = await api.generateCards({ topic: topic.trim(), count: 5 });
-      ctx.setNotice(r.error ? `ساخت محتوا ناموفق بود: ${r.error}` : r.added ? `${num(r.added)} کارت تازه اضافه شد.` : "کارت تازه‌ای پیدا نشد؛ شاید همه تکراری بودند. موضوع دیگری امتحان کن.");
+      ctx.setNotice(r.error ? `ساخت محتوا ناموفق بود: ${r.error}` : r.capped ? "کارت خوانده‌نشده به سقف ۹ رسیده است؛ اول چند کارت را بخوان یا رد کن تا تولید تازه ادامه پیدا کند." : r.added ? `${num(r.added)} کارت تازه اضافه شد.` : "کارت تازه‌ای پیدا نشد؛ شاید همه تکراری بودند. موضوع دیگری امتحان کن.");
       ctx.run(async () => ({}));
     } catch (e) {
       ctx.setNotice(`ساخت محتوا ناموفق بود: ${e instanceof Error ? e.message : ""}`);
@@ -1100,6 +1107,7 @@ function Feed({ ctx }: { ctx: Ctx }) {
 
   return (
     <div>
+      <StatusLine ctx={ctx} />
       <TodayCard ctx={ctx} />
       {(() => { const open = ctx.data.notes.filter((n) => !n.convertedIdeaId && !n.convertedGoalId).length; return open > 0 ? (
         <button type="button" onClick={() => ctx.go("ideas")} className="w-full text-right text-sm rounded-2xl px-3 py-2 mb-4" style={{ background: "var(--surface2)", color: "var(--dim)" }}>
@@ -1159,6 +1167,7 @@ function Feed({ ctx }: { ctx: Ctx }) {
                 </span>
               )}
               <span className="text-xs" style={{ color: "var(--dim)" }}>{c.topic} · {jalaliShort(c.createdAt)}</span>
+              {!c.readAt && <span className="text-xs font-bold rounded-full px-2.5 py-1" style={{ background: "var(--accent)", color: "var(--on-accent)" }}>خوانده‌نشده</span>}
               {!c.sourceUrl && claimLike(c) && <span className="text-xs font-bold rounded-full px-2.5 py-1" style={{ background: "#fee2e2", color: "#991b1b" }}>ادعای خبری تأییدنشده</span>}
             </div>
             <h3 className="font-bold text-lg leading-snug mb-1.5">{c.title}</h3>
@@ -1176,11 +1185,20 @@ function Feed({ ctx }: { ctx: Ctx }) {
               <Btn label={c.saved ? "برداشتن ذخیره" : "ذخیره"} onClick={() => ctx.run(() => api.cardReact({ id: c.id, field: "saved", value: !c.saved }), c.saved ? undefined : "ذخیره شد.")}>
                 <Bookmark size={17} fill={c.saved ? "var(--accent)" : "none"} /> ذخیره
               </Btn>
-              <Btn label={c.hidden ? "آشکار کردن" : "پنهان کردن"} onClick={() => ctx.run(() => api.cardReact({ id: c.id, field: "hidden", value: !c.hidden }))}>
-                <EyeOff size={17} /> {c.hidden ? "آشکار کن" : "پنهان کن"}
+              <Btn label="رد کن" onClick={() => ctx.run(() => api.archiveCard({ id: c.id, archived: true }), "کارت بایگانی شد؛ حذف نشده و در تنظیمات قابل برگشت است.")}>
+                <EyeOff size={17} /> رد کن
               </Btn>
-              {!simple && <Btn onClick={() => setWhyCard(c)}>چرا این را می‌بینم؟</Btn>}
-              <ConfirmBtn label="حذف کارت" onConfirm={() => ctx.run(() => api.deleteCard({ id: c.id }), "کارت حذف شد.")}><Trash2 size={17} /></ConfirmBtn>
+              {!c.readAt && <Btn label="خواندم" onClick={() => ctx.run(() => api.markCardRead({ id: c.id, read: true }), "خوانده‌شده ثبت شد.")}><Check size={17} /> خواندم</Btn>}
+              <details className="inline-block">
+                <summary className="text-sm cursor-pointer px-2 py-2" style={{ color: "var(--dim)" }}>جزئیات</summary>
+                <span className="flex gap-1.5 mt-1 flex-wrap">
+                  {!simple && <Btn onClick={() => setWhyCard(c)}>چرا این را می‌بینم؟</Btn>}
+                  <Btn label={c.hidden ? "آشکار کردن" : "پنهان کردن"} onClick={() => ctx.run(() => api.cardReact({ id: c.id, field: "hidden", value: !c.hidden }))}>
+                    {c.hidden ? "آشکار کن" : "پنهان کن"}
+                  </Btn>
+                  <ConfirmBtn label="حذف کارت" onConfirm={() => ctx.run(() => api.deleteCard({ id: c.id }), "کارت حذف شد.")}><Trash2 size={17} /> حذف</ConfirmBtn>
+                </span>
+              </details>
             </div>
           </article>
           {cardIdx === 0 && (!simple && !questionDismissed && question && (
@@ -1276,8 +1294,13 @@ function QuickNoteModal({ ctx, note, onClose }: { ctx: Ctx; note: QuickNote | nu
     }
     onClose();
   };
+  const closeWithAutosave = () => {
+    // No decision at capture: closing with text saves it automatically.
+    if (text.trim() && text.trim() !== (note?.text ?? "")) save();
+    else onClose();
+  };
   return (
-    <Modal title={note ? "ویرایش یادداشت سریع" : "یادداشت سریع"} onClose={onClose}>
+    <Modal title={note ? "ویرایش یادداشت سریع" : "یادداشت سریع"} onClose={closeWithAutosave}>
       <Field label="متن یادداشت">
         <textarea {...FIELDS.saveNote.note.text} aria-label="متن یادداشت سریع" rows={5} autoFocus value={text}
           onChange={(e) => { setText(e.target.value); setError(""); }}
@@ -1293,12 +1316,9 @@ function QuickNoteModal({ ctx, note, onClose }: { ctx: Ctx; note: QuickNote | nu
         </Field>
       </div>
       <Btn primary className="w-full" onClick={() => save()}><Check size={18} /> ذخیره کن</Btn>
-      {!note && (
-        <div className="flex gap-2 mt-2">
-          <Btn className="flex-1" onClick={() => save("idea")}><Lightbulb size={16} /> ذخیره و تبدیل به ایده</Btn>
-          <Btn className="flex-1" onClick={() => save("goal")}><Target size={16} /> ذخیره و تبدیل به هدف</Btn>
-        </div>
-      )}
+      <p className="text-xs leading-6 mt-2 text-center" style={{ color: "var(--dim)" }}>
+        لازم نیست الان تصمیم بگیری؛ بستن این پنجره هم یادداشت را ذخیره می‌کند و تبدیل به ایده یا هدف را بعداً در مرور هفتگی پیشنهاد می‌دهیم.
+      </p>
     </Modal>
   );
 }
@@ -1519,6 +1539,48 @@ function JalaliPicker(props: { value: string | null; onChange: (jalali: string |
   );
 }
 
+function LearningPlanForm({ goal, onSave }: { ctx: Ctx; goal: Goal; onSave: (plan: NonNullable<Goal["plan"]>) => void }) {
+  const [open, setOpen] = useState(false);
+  const [days, setDays] = useState(30);
+  const [minutes, setMinutes] = useState(20);
+  const [practiceDays, setPracticeDays] = useState<number[]>([6, 0, 1, 2, 3]); // Sat-Wed (JS getDay)
+  const DAY_NAMES = ["یکشنبه", "دوشنبه", "سه‌شنبه", "چهارشنبه", "پنجشنبه", "جمعه", "شنبه"];
+  if (!open) return <Btn className="mt-3" onClick={() => setOpen(true)}><CalendarDays size={16} /> برنامه‌ی یادگیری تاریخ‌دار بساز</Btn>;
+  const build = () => {
+    const sessions: NonNullable<Goal["plan"]>["sessions"] = [];
+    const start = new Date(); start.setHours(0, 0, 0, 0);
+    for (let i = 0; sessions.length < days && i < days * 3; i++) {
+      const d = new Date(start.getTime() + i * 864e5);
+      if (!practiceDays.includes(d.getDay())) continue;
+      sessions.push({
+        id: uid(), dateIso: d.toISOString().slice(0, 10),
+        title: `تمرین ${minutes} دقیقه‌ای ${goal.title}`, done: false,
+      });
+    }
+    onSave({ durationDays: days, dailyMinutes: minutes, practiceDays, sessions });
+  };
+  return (
+    <div className="mt-3 rounded-2xl p-3" style={{ background: "var(--surface2)" }}>
+      <p className="text-sm font-bold mb-2">برنامه‌ی یادگیری</p>
+      <div className="grid grid-cols-2 gap-2">
+        <Field label="چند روز؟"><input {...FIELDS.saveGoal.goal.plan.durationDays} aria-label="مدت برنامه به روز" type="number" value={days} onChange={(e) => setDays(Math.max(1, Number(e.target.value) || 30))} /></Field>
+        <Field label="روزی چند دقیقه؟"><input {...FIELDS.saveGoal.goal.plan.dailyMinutes} aria-label="دقیقه‌ی روزانه" type="number" value={minutes} onChange={(e) => setMinutes(Math.max(1, Number(e.target.value) || 20))} /></Field>
+      </div>
+      <p className="text-xs font-bold mb-1">روزهای تمرین</p>
+      <div className="flex gap-1.5 flex-wrap mb-3">
+        {DAY_NAMES.map((name, i) => (
+          <Chip key={name} active={practiceDays.includes(i)}
+            onClick={() => setPracticeDays(practiceDays.includes(i) ? practiceDays.filter((x) => x !== i) : [...practiceDays, i])}>{name}</Chip>
+        ))}
+      </div>
+      <div className="flex gap-2">
+        <Btn primary disabled={!practiceDays.length} onClick={build}>بساز</Btn>
+        <Btn onClick={() => setOpen(false)}>انصراف</Btn>
+      </div>
+    </div>
+  );
+}
+
 function Goals({ ctx }: { ctx: Ctx }) {
   const [editing, setEditing] = useState<Goal | null>(null);
   const [filter, setFilter] = useState("فعال");
@@ -1530,7 +1592,7 @@ function Goals({ ctx }: { ctx: Ctx }) {
     currentState: "", updatedAt: 0,
     id: uid(), title: t?.title ?? "", desc: "", category: t?.category ?? "پروژه‌ی شخصی",
     targetJalali: null, targetIso: null, status: "active", createdAt: Date.now(),
-    steps: (t?.steps ?? []).map((title) => ({ id: uid(), title, done: false })), notes: [], seedKey: null,
+    steps: (t?.steps ?? []).map((title) => ({ id: uid(), title, done: false })), notes: [], seedKey: null, plan: null,
   });
   const save = (g: Goal, msg?: string) => ctx.run(() => api.saveGoal({ goal: g }), msg);
 
@@ -1574,6 +1636,26 @@ function Goals({ ctx }: { ctx: Ctx }) {
                 <div className="h-full rounded-full transition-all" style={{ width: `${pct}%`, background: "linear-gradient(to left, var(--accent), var(--accent2))" }} />
               </div>
               <p className="text-xs mt-1.5" style={{ color: "var(--dim)" }}>{num(done)} از {num(g.steps.length)} قدم</p>
+              {g.plan ? (
+                <div className="mt-3 rounded-2xl p-3" style={{ background: "var(--surface2)" }}>
+                  <p className="text-sm font-bold">برنامه‌ی {num(g.plan.durationDays)}روزه · روزی {num(g.plan.dailyMinutes)} دقیقه · {num(g.plan.sessions.filter((x) => x.done).length)} از {num(g.plan.sessions.length)} جلسه</p>
+                  {(() => {
+                    const todayIso = new Date().toISOString().slice(0, 10);
+                    const next = g.plan.sessions.find((x) => !x.done);
+                    if (!next) return <p className="text-sm mt-1">همه‌ی جلسه‌ها انجام شده؛ آفرین!</p>;
+                    const overdue = next.dateIso < todayIso;
+                    return (
+                      <div className="flex items-center gap-2 flex-wrap mt-2">
+                        <span className="text-sm">{overdue ? "جلسه‌ی عقب‌افتاده" : next.dateIso === todayIso ? "جلسه‌ی امروز" : "جلسه‌ی بعدی"}: {next.title}</span>
+                        <Btn onClick={() => save({ ...g, plan: g.plan ? { ...g.plan, sessions: g.plan.sessions.map((x) => x.id === next.id ? { ...x, done: true } : x) } : null }, "جلسه انجام شد؛ آفرین!")}><Check size={16} /> انجام شد</Btn>
+                        {overdue && <Btn onClick={() => save({ ...g, plan: g.plan ? { ...g.plan, sessions: g.plan.sessions.map((x) => x.id === next.id ? { ...x, dateIso: todayIso } : x) } : null }, "بدون سرزنش به امروز منتقل شد.")}>بیاورش به امروز</Btn>}
+                      </div>
+                    );
+                  })()}
+                </div>
+              ) : g.category === "یادگیری" && (
+                <LearningPlanForm ctx={ctx} goal={g} onSave={(plan) => save({ ...g, plan }, "برنامه‌ی یادگیری با جلسه‌های تاریخ‌دار ساخته شد.")} />
+              )}
 
               <ul className="mt-3 space-y-1.5">
                 {g.steps.map((step, idx) => (
@@ -1693,6 +1775,22 @@ function PromptPage(props: {
       <p className="text-sm leading-7 mb-2">
         این پرامپت دقیق و شخصی‌سازی‌شده آماده‌ی کپی است؛ هیچ‌چیز خودکار از برنامه فرستاده نمی‌شود.
       </p>
+      <div aria-label="راهنمای سه‌مرحله‌ای" className="grid grid-cols-3 gap-2 mb-3 text-center">
+        {["۱ کپی کن", "۲ در گفت‌وگوی تازه بچسبان", "۳ برگرد و تأیید کن"].map((step, i) => {
+          const activeStep = props.status === "copied" || props.status === "sent" || props.status === "pending" ? 1 : 0;
+          const done = i < activeStep || props.status === "created";
+          return (
+            <span key={step} className="rounded-2xl px-2 py-2.5 text-[13px] font-bold leading-5"
+              style={i === activeStep
+                ? { background: "var(--accent)", color: "var(--on-accent)" }
+                : done
+                  ? { background: "var(--surface2)", color: "var(--accent)" }
+                  : { background: "var(--surface2)", color: "var(--dim)" }}>
+              {done ? "✓ " : ""}{step}
+            </span>
+          );
+        })}
+      </div>
       <p role="note" className="rounded-2xl px-3 py-2 text-sm leading-6 mb-3" style={{ background: "#fef3c7", color: "#78350f" }}>
         گفت‌وگوی تازه‌ای با Muse باز کن، متن را بچسبان و بفرست؛ ساخت آنجا دستی انجام می‌شود و بعد وضعیت را همین‌جا با تأیید خودت جلو می‌بری.
       </p>
@@ -2024,8 +2122,15 @@ function Tools({ ctx }: { ctx: Ctx }) {
   );
 }
 
-function branchStage(leafCount: number): string {
-  return leafCount >= 8 ? "پربار" : leafCount >= 3 ? "در حال رشد" : "جوانه";
+function branchStage(leafCount: number, leaves?: TreeNode[]): string {
+  // Evidence-based: leaf count alone (max 8 points) can never reach «پربار»;
+  // real usage and recent activity on the leaves themselves must add up.
+  const usage = (leaves ?? []).reduce((sum, l) => sum + Math.min(l.usageCount, 3), 0);
+  const recent = (leaves ?? []).some((l) => Date.now() - l.lastActivityAt < 14 * 864e5);
+  return branchScore({
+    leaves: leafCount, completedSteps: Math.floor(usage / 2),
+    reviews: 0, selfAssessed: 0, recent,
+  }).stage;
 }
 
 const BRANCH_ICONS: Record<string, typeof Leaf> = {
@@ -2373,7 +2478,7 @@ function ConstellationVisual(props: {
               const pct = stageProgress(count).pct;
               const dim = focusedId && focusedId !== bp.node.id;
               const isFocused = focusedId === bp.node.id;
-              const stageText = `${branchStage(count)} · ${num(count)} برگ`;
+              const stageText = `${branchStage(count, props.allLeaves.filter((l) => l.branch === bp.node.branch))} · ${num(count)} برگ`;
               const nameSize = level === 0 ? 30 : 25;
               const labelW = Math.min(340, Math.max(bp.node.label.length * nameSize * 0.62, stageText.length * 10.5) + 40);
               return (
@@ -2429,7 +2534,7 @@ function ConstellationVisual(props: {
             style={{ insetInlineStart: 10, insetInlineEnd: 10, bottom: 36, background: "rgba(2,6,23,0.9)", border: `1px solid ${focused.labelColor}`, color: "#f8fafc" }}>
             <span className="font-extrabold text-sm">{focused.node.label}</span>
             <span className="text-xs" style={{ opacity: 0.85 }}>
-              {branchStage(props.allLeaves.filter((l) => l.branch === focused.node.branch).length)} · {num(props.allLeaves.filter((l) => l.branch === focused.node.branch).length)} برگ
+              {branchStage(props.allLeaves.filter((l) => l.branch === focused.node.branch).length, props.allLeaves.filter((l) => l.branch === focused.node.branch))} · {num(props.allLeaves.filter((l) => l.branch === focused.node.branch).length)} برگ
             </span>
             <span className="flex-1" />
             <button type="button" className="rounded-full px-3 py-1.5 text-xs font-bold" style={{ background: focused.color, color: onColor(focused.color) }}
@@ -2528,7 +2633,7 @@ function Status({ ctx }: { ctx: Ctx }) {
                 {roots.map((b, i) => (
                   <span key={b.id} className="rounded-full px-3 py-1 text-xs font-bold inline-flex items-center gap-1.5" style={{ background: "rgba(2,6,23,0.72)", border: `1px solid ${branchColor(i).label}` }}>
                     <span className="w-2.5 h-2.5 rounded-full inline-block" style={{ background: branchColor(i).node }} />
-                    {b.label} · {branchStage(leavesOfBranch(b.branch).length)} · {num(leavesOfBranch(b.branch).length)} برگ
+                    {b.label} · {branchStage(leavesOfBranch(b.branch).length, leavesOfBranch(b.branch))} · {num(leavesOfBranch(b.branch).length)} برگ
                   </span>
                 ))}
               </span>
@@ -2566,7 +2671,7 @@ function Status({ ctx }: { ctx: Ctx }) {
         </div>
         {showCriteria && (
           <p className="text-sm leading-7 mt-3 rounded-2xl px-3 py-2" style={{ background: "var(--surface2)" }}>
-            مرحله‌ی هر دسته از شمار برگ‌های واقعی‌اش می‌آید: «جوانه» با ۰ تا ۲ برگ، «در حال رشد» با ۳ تا ۷ برگ و «پربار» با ۸ برگ و بیشتر.
+            مرحله‌ی هر دسته از شواهد واقعی می‌آید، نه فقط شمار برگ: برگ‌های واقعی، قدم‌های انجام‌شده‌ی هدف، مرورهای فلش‌کارت، خودارزیابی و تازگی فعالیت. دلیل هر مرحله در «پیشرفت هر دسته» نوشته شده است.
             حلقه‌ی دور هر خوشه پیشرفت تا مرحله‌ی بعدی را نشان می‌دهد. از دور فقط خوشه‌ها و نام دسته‌ها دیده می‌شوند و برچسب برگ‌ها با زوم ظاهر می‌شود. کم‌فعالیتی فقط گره را کم‌رنگ می‌کند؛ چیزی حذف نمی‌شود.
           </p>
         )}
@@ -2587,7 +2692,16 @@ function Status({ ctx }: { ctx: Ctx }) {
           {roots.map((b, i) => {
             const mine = leavesOfBranch(b.branch);
             const last = mine.length ? Math.max(...mine.map((l) => l.lastActivityAt)) : null;
-            const prog = stageProgress(mine.length);
+            const evidence = branchScore({
+              leaves: mine.length,
+              completedSteps: b.branch === "هدف‌ها و دستاوردها"
+                ? ctx.data.goals.reduce((sum, g) => sum + g.steps.filter((x) => x.done).length, 0) : 0,
+              reviews: b.branch === "یادگیری‌ها"
+                ? ctx.data.flashcards.reduce((sum, c) => sum + c.reps, 0) : 0,
+              selfAssessed: ctx.data.learnings.length,
+              recent: mine.some((l) => Date.now() - l.lastActivityAt < 14 * 864e5),
+            });
+            const prog = { pct: evidence.pct, next: evidence.reasons.length ? `شواهد: ${evidence.reasons.join("، ")}` : "هنوز شاهدی نیست؛ با فعالیت واقعی رشد می‌کند" };
             const color = branchColor(i).node;
             return (
               <div key={b.id}>
@@ -2596,7 +2710,7 @@ function Status({ ctx }: { ctx: Ctx }) {
                     <span className="w-3.5 h-3.5 rounded-full inline-block" style={{ background: color }} />
                     {b.label}
                   </span>
-                  <span style={{ color: "var(--dim)" }}>{branchStage(mine.length)} · {num(mine.length)} برگ</span>
+                  <span style={{ color: "var(--dim)" }}>{evidence.stage} · {num(mine.length)} برگ</span>
                 </div>
                 <div className="h-2 rounded-full mt-1.5 overflow-hidden" style={{ background: "var(--surface2)" }}
                   role="progressbar" aria-valuenow={prog.pct} aria-label={`پیشرفت شاخه‌ی ${b.label}`}>
@@ -2811,6 +2925,103 @@ function NodeForm({ ctx, onClose }: { ctx: Ctx; onClose: () => void }) {
   );
 }
 
+// Password-encrypted export, done entirely in the browser (AES-GCM with a
+// PBKDF2-derived key); the password never leaves the device.
+async function exportKey(password: string, salt: Uint8Array): Promise<CryptoKey> {
+  const material = await crypto.subtle.importKey("raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveKey"]);
+  return crypto.subtle.deriveKey(
+    { name: "PBKDF2", salt: salt as BufferSource, iterations: 150000, hash: "SHA-256" },
+    material, { name: "AES-GCM", length: 256 }, false, ["encrypt", "decrypt"],
+  );
+}
+const b64 = (bytes: Uint8Array) => bytesToBase64(bytes);
+const unb64 = (text: string) => Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
+async function encryptExport(plain: string, password: string): Promise<string> {
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const key = await exportKey(password, salt);
+  const cipher = new Uint8Array(await crypto.subtle.encrypt(
+    { name: "AES-GCM", iv: iv as BufferSource }, key, new TextEncoder().encode(plain),
+  ));
+  return JSON.stringify({ encrypted: "muse-farsi-aes-gcm", salt: b64(salt), iv: b64(iv), data: b64(cipher) }, null, 2);
+}
+async function decryptExport(payload: string, password: string): Promise<string> {
+  const parsed = JSON.parse(payload) as { salt: string; iv: string; data: string };
+  const key = await exportKey(password, unb64(parsed.salt));
+  const plain = await crypto.subtle.decrypt(
+    { name: "AES-GCM", iv: unb64(parsed.iv) as BufferSource }, key, unb64(parsed.data) as BufferSource,
+  );
+  return new TextDecoder().decode(plain);
+}
+
+function PrivacyDashboard({ ctx }: { ctx: Ctx }) {
+  const [purgeStep, setPurgeStep] = useState(0);
+  const archived = ctx.data.cards.filter((c) => c.archivedAt);
+  const rows: { label: string; state: string }[] = [
+    { label: "Feed", state: ctx.s.syncPaused ? "متوقف (توقف کامل)" : ctx.s.syncConnections.feed ? "متصل" : "قطع‌شده" },
+    { label: "هدف‌ها (Goals)", state: ctx.s.syncPaused ? "متوقف (توقف کامل)" : ctx.s.syncConnections.goals ? "متصل" : "قطع‌شده" },
+    { label: "ایده‌ها (Ideas)", state: ctx.s.syncPaused ? "متوقف (توقف کامل)" : ctx.s.syncConnections.ideas ? "متصل" : "قطع‌شده" },
+    { label: "بررسی خودکار به‌روزرسانی", state: ctx.s.autoUpdateCheck ? "روشن" : "خاموش (دستی همچنان کار می‌کند)" },
+    { label: "جست‌وجوی کارت روزانه", state: "فقط موضوع کلی، علاقه‌ها و موضوع منابع شخصی بیرون می‌رود؛ نام، هدف و یادداشت نه" },
+  ];
+  return (
+    <details open className="rounded-3xl p-5" style={{ background: "var(--surface)", border: "1px solid var(--border)" }}>
+      <summary className="font-bold cursor-pointer py-1">چه چیزی از برنامه بیرون می‌رود</summary>
+      <div className="mt-3 space-y-2">
+        {rows.map((r) => (
+          <div key={r.label} className="flex items-center justify-between gap-2 text-sm rounded-xl px-3 py-2" style={{ background: "var(--surface2)" }}>
+            <span className="font-bold">{r.label}</span><span style={{ color: "var(--dim)" }}>{r.state}</span>
+          </div>
+        ))}
+        <p className="text-sm" style={{ color: "var(--dim)" }}>
+          آخرین همگام‌سازی: {ctx.data.sync.lastRunAt ? jalali(ctx.data.sync.lastRunAt) : "هنوز انجام نشده"}
+          {ctx.data.sync.lastError ? ` · خطای آخر: ${ctx.data.sync.lastError}` : ""}
+        </p>
+        <div className="flex gap-2 flex-wrap">
+          <Btn danger={!ctx.s.syncPaused} primary={ctx.s.syncPaused}
+            onClick={() => ctx.run(() => api.setPrivacySwitches({ syncPaused: !ctx.s.syncPaused }),
+              ctx.s.syncPaused ? "همگام‌سازی دوباره فعال شد." : "همگام‌سازی کاملاً متوقف شد؛ هیچ بخشی خوانده یا نوشته نمی‌شود.")}>
+            {ctx.s.syncPaused ? "از سرگیری همگام‌سازی" : "توقف کامل همگام‌سازی"}
+          </Btn>
+          <Btn onClick={() => ctx.run(() => api.setPrivacySwitches({ autoUpdateCheck: !ctx.s.autoUpdateCheck }),
+            ctx.s.autoUpdateCheck ? "بررسی خودکار به‌روزرسانی خاموش شد؛ بررسی دستی در بخش به‌روزرسانی کار می‌کند." : "بررسی خودکار به‌روزرسانی روشن شد.")}>
+            {ctx.s.autoUpdateCheck ? "خاموش‌کردن بررسی خودکار به‌روزرسانی" : "روشن‌کردن بررسی خودکار به‌روزرسانی"}
+          </Btn>
+        </div>
+        <div className="pt-2" style={{ borderTop: "1px solid var(--border)" }}>
+          <p className="text-sm leading-7" style={{ color: "var(--dim)" }}>
+            پاک‌سازی ردّها: {num(ctx.s.deletedSyncKeys.length)} سنگ‌قبر حذف، سابقه‌ی همگام‌سازی و پشتیبان‌های خودکار قدیمی پاک می‌شوند.
+            توجه: بدون سنگ‌قبر، مورد حذف‌شده ممکن است در همگام‌سازی بعدی برگردد.
+          </p>
+          {purgeStep === 0
+            ? <Btn danger onClick={() => setPurgeStep(1)}>پاک‌سازی ردّها</Btn>
+            : (
+              <span className="flex gap-2 flex-wrap">
+                <Btn danger onClick={async () => {
+                  const r = await api.purgeTraces({});
+                  ctx.setNotice(`ردّها پاک شدند: ${num(r.tombstones)} سنگ‌قبر، ${num(r.syncLogs)} سابقه‌ی همگام‌سازی، ${num(r.backups)} پشتیبان.`);
+                  setPurgeStep(0); ctx.run(async () => ({}));
+                }}>بله، ردّها پاک شوند</Btn>
+                <Btn onClick={() => setPurgeStep(0)}>لغو</Btn>
+              </span>
+            )}
+        </div>
+        {archived.length > 0 && (
+          <div className="pt-2" style={{ borderTop: "1px solid var(--border)" }}>
+            <p className="text-sm font-bold mb-1">کارت‌های بایگانی‌شده ({num(archived.length)})</p>
+            {archived.slice(0, 5).map((c) => (
+              <div key={c.id} className="flex items-center justify-between gap-2 text-sm py-1">
+                <span className="truncate">{c.title}</span>
+                <Btn onClick={() => ctx.run(() => api.archiveCard({ id: c.id, archived: false }), "کارت به خوراک برگشت.")}>برگردان</Btn>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </details>
+  );
+}
+
 function SettingsView({ ctx }: { ctx: Ctx }) {
   const s = ctx.s;
   const [local, setLocal] = useState<Settings>(s);
@@ -2819,13 +3030,21 @@ function SettingsView({ ctx }: { ctx: Ctx }) {
   const [clearText, setClearText] = useState("");
   const [themeName, setThemeName] = useState("");
   const [exportWarn, setExportWarn] = useState(false);
+  const [exportPassword, setExportPassword] = useState("");
+  const [pendingEncrypted, setPendingEncrypted] = useState<string | null>(null);
+  const [importPassword, setImportPassword] = useState("");
   const fileRef = useRef<HTMLInputElement>(null);
   const save = (next: Settings, msg = "تنظیمات ذخیره شد.") => { setLocal(next); ctx.run(() => api.saveSettings({ settings: next }), msg); };
   const dailyRequest = `لطفاً زمان‌بندی تولید روزانه‌ی کارت‌های اپ «Muse فارسی» را به ساعت ${local.dailyHour}:${String(local.dailyMinute).padStart(2, "0")} به وقت تهران تغییر بده: هر روز ۵ کارت فارسی تازه و غیرتکراری به همین اپ اضافه شود، بدون حذف یا بازنویسی هدف‌ها، ذخیره‌ها، یادداشت‌ها و تنظیمات.`;
 
   const onImportFile = async (file: File) => {
-    const text = await file.text();
+    let text = await file.text();
     try {
+      const maybeEncrypted = JSON.parse(text) as Record<string, unknown>;
+      if (maybeEncrypted.encrypted === "muse-farsi-aes-gcm") {
+        setPendingEncrypted(text);
+        return;
+      }
       const parsed = JSON.parse(text) as Record<string, unknown>;
       if (parsed.app !== "muse-farsi") { ctx.setNotice("این فایل خروجی «Muse فارسی» نیست."); return; }
       const count = (k: string) => Array.isArray(parsed[k]) ? (parsed[k] as unknown[]).length : 0;
@@ -2851,8 +3070,11 @@ function SettingsView({ ctx }: { ctx: Ctx }) {
     ctx.run(async () => ({}));
   };
 
+  const [showAdvanced, setShowAdvanced] = useState(s.uiLevel !== "simple");
+  const advancedCls = showAdvanced ? "" : "hidden";
   return (
     <div className="space-y-4">
+      <PrivacyDashboard ctx={ctx} />
       <details open className="rounded-3xl p-5" style={{ background: "var(--surface)", border: "1px solid var(--border)" }}>
         <summary className="font-bold cursor-pointer py-1">پروفایل و علاقه‌ها</summary>
         <div className="mt-3">
@@ -2870,7 +3092,7 @@ function SettingsView({ ctx }: { ctx: Ctx }) {
       </div>
       </details>
 
-      <details className="rounded-3xl p-5" style={{ background: "var(--surface)", border: "1px solid var(--border)" }}>
+      <details className={`rounded-3xl p-5 ${advancedCls}`} style={{ background: "var(--surface)", border: "1px solid var(--border)" }}>
         <summary className="font-bold cursor-pointer py-1">ظاهر و رابط</summary>
         <div className="mt-3">
         <Field label="سطح رابط">
@@ -2968,7 +3190,7 @@ function SettingsView({ ctx }: { ctx: Ctx }) {
         </div>
       </details>
 
-      <details className="rounded-3xl p-5" style={{ background: "var(--surface)", border: "1px solid var(--border)" }}>
+      <details className={`rounded-3xl p-5 ${advancedCls}`} style={{ background: "var(--surface)", border: "1px solid var(--border)" }}>
         <summary className="font-bold cursor-pointer py-1">کارت‌های روزانه</summary>
         <div className="mt-3">
         <p className="text-sm leading-7 mb-3" style={{ color: "var(--dim)" }}>
@@ -2998,7 +3220,7 @@ function SettingsView({ ctx }: { ctx: Ctx }) {
       </div>
       </details>
 
-      <details className="rounded-3xl p-5" style={{ background: "var(--surface)", border: "1px solid var(--border)" }}>
+      <details className={`rounded-3xl p-5 ${advancedCls}`} style={{ background: "var(--surface)", border: "1px solid var(--border)" }}>
         <summary className="font-bold cursor-pointer py-1">آموخته‌های شخصی‌سازی</summary>
         <div className="mt-3">
         <p className="text-sm mb-3" style={{ color: "var(--dim)" }}>این‌ها از پسندها، ذخیره‌ها، پنهان‌کردن‌ها و پاسخ‌های تو یاد گرفته شده‌اند.</p>
@@ -3019,7 +3241,7 @@ function SettingsView({ ctx }: { ctx: Ctx }) {
       </div>
       </details>
 
-      <details className="rounded-3xl p-5" style={{ background: "var(--surface)", border: "1px solid var(--border)" }}>
+      <details className={`rounded-3xl p-5 ${advancedCls}`} style={{ background: "var(--surface)", border: "1px solid var(--border)" }}>
         <summary className="font-bold cursor-pointer py-1">خروجی و ورودی داده</summary>
         <div className="mt-3">
         <p className="text-sm leading-7 mb-3" style={{ color: "var(--dim)" }}>
@@ -3061,15 +3283,50 @@ function SettingsView({ ctx }: { ctx: Ctx }) {
         )}
         {exportWarn && (
           <Modal title="پیش از دانلود خروجی داده" onClose={() => setExportWarn(false)}>
-            <p className="text-sm leading-7 mb-4">این فایل همه‌ی داده‌ی شخصی تو را دارد: یادداشت‌ها، هدف‌ها، پرامپت‌ها، سابقه‌ی ابزارها و نقشه‌ی رشد. رمز یا توکنی در آن نیست، اما خود فایل حساس است؛ جایی امن نگهش دار و برای کسی نفرست مگر با تصمیم خودت.</p>
-            <div className="flex gap-2">
+            <p className="text-sm leading-7 mb-4">این فایل همه‌ی داده‌ی شخصی تو را دارد: یادداشت‌ها، هدف‌ها، پرامپت‌ها، سابقه‌ی ابزارها، نقشه‌ی رشد، منابع شخصی و سابقه‌ی همگام‌سازی. رمز یا توکنی در آن نیست، اما خود فایل حساس است؛ جایی امن نگهش دار و برای کسی نفرست مگر با تصمیم خودت.</p>
+            <Field label="گذرواژه‌ی رمزگذاری (اختیاری)">
+              <input aria-label="گذرواژه‌ی خروجی رمزدار" type="password" value={exportPassword} onChange={(e) => setExportPassword(e.target.value)} placeholder="اگر بنویسی، فایل رمزدار دانلود می‌شود" />
+            </Field>
+            <div className="flex gap-2 flex-wrap">
               <Btn primary className="flex-1" onClick={async () => {
                 const r = await api.exportData({});
-                downloadText("muse-farsi-export.json", r.payloadJson);
-                setExportWarn(false);
-                ctx.setNotice("فایل خروجی دانلود شد؛ جایی امن نگهش دار.");
+                if (exportPassword) {
+                  downloadText("muse-farsi-export-encrypted.json", await encryptExport(r.payloadJson, exportPassword));
+                  ctx.setNotice("خروجی رمزدار دانلود شد؛ گذرواژه را جدا نگه دار، بدون آن فایل باز نمی‌شود.");
+                } else {
+                  downloadText("muse-farsi-export.json", r.payloadJson);
+                  ctx.setNotice("فایل خروجی دانلود شد؛ جایی امن نگهش دار.");
+                }
+                setExportWarn(false); setExportPassword("");
               }}><Download size={17} /> می‌دانم، دانلود کن</Btn>
+              <Btn onClick={async () => {
+                const r = await api.exportData({ includePersonal: false });
+                downloadText("muse-farsi-export-safe.json", r.payloadJson);
+                setExportWarn(false);
+                ctx.setNotice("خروجی بدون یادداشت و هدف دانلود شد.");
+              }}>بدون یادداشت و هدف</Btn>
               <Btn onClick={() => setExportWarn(false)}>لغو</Btn>
+            </div>
+          </Modal>
+        )}
+        {pendingEncrypted && (
+          <Modal title="فایل رمزدار" onClose={() => { setPendingEncrypted(null); setImportPassword(""); }}>
+            <p className="text-sm leading-7 mb-3">این فایل با گذرواژه رمزگذاری شده است؛ گذرواژه را بنویس تا در همین دستگاه باز شود.</p>
+            <Field label="گذرواژه">
+              <input aria-label="گذرواژه‌ی فایل ورودی" type="password" value={importPassword} onChange={(e) => setImportPassword(e.target.value)} />
+            </Field>
+            <div className="flex gap-2">
+              <Btn primary className="flex-1" disabled={!importPassword} onClick={async () => {
+                try {
+                  const plain = await decryptExport(pendingEncrypted, importPassword);
+                  setPendingEncrypted(null); setImportPassword("");
+                  const parsed = JSON.parse(plain) as Record<string, unknown>;
+                  if (parsed.app !== "muse-farsi") { ctx.setNotice("این فایل خروجی «Muse فارسی» نیست."); return; }
+                  const count = (k: string) => Array.isArray(parsed[k]) ? (parsed[k] as unknown[]).length : 0;
+                  setImportPreview({ json: plain, counts: `فایل رمزدار باز شد · کارت‌ها: ${count("cards")} · یادداشت‌ها: ${count("notes")} · هدف‌ها: ${count("goals")}` });
+                } catch { ctx.setNotice("گذرواژه درست نیست یا فایل خراب است."); }
+              }}>باز کن</Btn>
+              <Btn onClick={() => { setPendingEncrypted(null); setImportPassword(""); }}>لغو</Btn>
             </div>
           </Modal>
         )}
@@ -3082,9 +3339,12 @@ function SettingsView({ ctx }: { ctx: Ctx }) {
         </div>
       </details>
 
+      {!showAdvanced && (
+        <Btn className="w-full" onClick={() => setShowAdvanced(true)}>نمایش تنظیمات پیشرفته (ظاهر، کارت روزانه، خروجی داده)</Btn>
+      )}
       <section className="rounded-3xl p-5" style={{ background: "var(--surface)", border: "1px solid #fecaca" }}>
         <h2 className="font-bold mb-2" style={{ color: "#dc2626" }}>پاک‌کردن همه‌ی داده‌ها</h2>
-        <p className="text-sm leading-7 mb-3" style={{ color: "var(--dim)" }}>همه‌ی کارت‌ها، یادداشت‌های سریع، ایده‌ها، هدف‌ها، ساخته‌ها، نقشه‌ی رشد و تنظیمات پاک می‌شوند و محتوای آغازین هم برنمی‌گردد. اول خروجی داده بگیر.</p>
+        <p className="text-sm leading-7 mb-3" style={{ color: "var(--dim)" }}>همه‌ی کارت‌ها، یادداشت‌های سریع، ایده‌ها، هدف‌ها، ساخته‌ها، نقشه‌ی رشد، تنظیمات و پشتیبان‌های خودکار پاک می‌شوند و محتوای آغازین هم برنمی‌گردد. اول خروجی داده بگیر.</p>
         {clearStep === 0 && <Btn danger onClick={() => setClearStep(1)}>پاک‌کردن همه‌ی داده‌ها</Btn>}
         {clearStep === 1 && (
           <div>
@@ -3110,14 +3370,14 @@ function Help({ ctx }: { ctx: Ctx }) {
     { title: "ابزارهای آماده و شخصی‌سازی؛ فقط مسیر دستی کپی", body: "«ابزارها» و «شخصی‌سازی» هر دو یک مسیر واحد و فقط دستی دارند: هدف، زمینه، ورودی‌ها، خروجی، محدودیت‌ها و سطح دسترسی را ساده وارد می‌کنی؛ پرامپت کامل، دقیق و شخصی‌سازی‌شده آماده‌ی کپی می‌شود، ویرایشت ذخیره می‌شود و همان متن ویرایش‌شده کپی می‌شود. هیچ ارسال مستقیمی در برنامه نیست و هیچ‌چیز خودکار برای دستیار فرستاده نمی‌شود؛ خودت گفت‌وگوی تازه‌ای با Muse باز می‌کنی، متن را می‌چسبانی و می‌فرستی تا مهارت، ابزار، نقش دستیار فرعی، زمان‌بندی یا اتصال با تأییدهای لازم ساخته شود. وضعیت‌ها فقط با تأیید تو جلو می‌روند: «پرامپت آماده»، «کپی‌شده»، «فرستاده‌شده/در انتظار ساخت» و «ساخته‌شده/ناموفق» با برچسب «تأیید دستی من»؛ گره‌ی نقشه‌ی رشد بعد از تأیید ساخته‌شدن ثبت می‌شود. دستیار فرعی ذاتاً موقت و برای یک وظیفه است؛ نسخه‌ی ماندگارش تعریف نقش/مهارت ذخیره‌شده‌ای است که هر بار از روی آن ساخته می‌شود و هنگام ساخت، یک وظیفه‌ی آزمایشی بی‌خطر هم با آن اجرا می‌شود. سابقه‌ی قبلی ابزارها پاک نشده و برای استفاده‌ی دوباره می‌ماند. طراح ابزار وب بر پایه‌ی WebMCP است که هنوز پیش‌نویس استاندارد و در مرحله‌ی آزمایش مرورگرهاست. پیامد روان‌درمانی و ساتوری بدون تشخیص‌اند و جای درمانگر یا مشاوره‌ی حرفه‌ای را نمی‌گیرند. ارسال، انتشار، خرید، حذف و فعال‌کردن زمان‌بندی یا اتصال همیشه تأیید جداگانه‌ی تو را می‌خواهد." },
     { title: "یادداشت سریع", body: "دکمه‌ی برجسته‌ی «+ یادداشت سریع» وسط ناوبری پایین در همه‌ی صفحه‌ها هست. ایده‌ی خام یا هر چیزی را همان لحظه بنویس و ذخیره کن؛ یادداشت در پنل صفحه‌ی اصلی و در بخش ایده‌ها دیده می‌شود. می‌توانی سنجاقش کنی، ویرایش یا حذفش کنی و با یک لمس به ایده یا هدف تبدیلش کنی. یادداشت‌ها در خروجی داده هم هستند." },
     { title: "همگام‌سازی خودکار با Muse", body: "هدف‌های بخش Goals، پست‌های Feed و ایده‌های Ideas در Muse به‌صورت خودکار و زمان‌بندی‌شده توسط دستیار خودت خوانده، به فارسی ترجمه و در همین اپ ثبت می‌شوند و نشان «از Muse» دارند؛ پیشرفت واقعی هدف‌ها هم برگ نقشه‌ی رشد می‌شود. خود برنامه به بخش‌های داخلی Muse دسترسی مستقیم ندارد، برای همین دکمه‌ی همگام‌سازی داخل اپ نیست؛ وضعیت و زمان آخرین اجرا در «تنظیمات» و «گزارش» دیده می‌شود و از همان‌جا می‌توانی متن درخواست اجرای دستی را کپی کنی و در گفت‌وگو بفرستی. همگام‌سازی تکراری نمی‌سازد، واکنش‌ها و قدم‌های تیک‌خورده و یادداشت‌هایت را حفظ می‌کند و حذف را خودکار منتقل نمی‌کند. هر کاربر فقط بخش‌های Muse خودش را با اجازه‌ی خودش همگام می‌کند و داده‌ای بین کاربران جابه‌جا نمی‌شود." },
-    { title: "منابع و همگام‌سازی؛ قطع Feed و منابع شخصی", body: "در تنظیمات، بخش «منابع و همگام‌سازی» اتصال هر بخش Muse را جدا کنترل می‌کنی: Feed، هدف‌ها و ایده‌ها. قطع‌کردن Feed یعنی از آن به بعد پست تازه‌ای از Feed نمی‌آید؛ کارت‌های فعلی سر جایشان می‌مانند و اگر خواستی با دکمه‌ی جدا «حذف کارت‌های آمده از Feed» پاکشان می‌کنی و همگام‌سازی آن‌ها را برنمی‌گرداند. هر وقت خواستی دوباره وصلش کن. در همان بخش «منابع شخصی من» را هم مدیریت می‌کنی: وب‌سایت، خوراک RSS، موضوع/کلیدواژه یا منبع دستی اضافه، ویرایش، فعال/غیرفعال یا حذف می‌کنی. کارت‌های روزانه از منابع فعالت هم می‌آیند و نشان «منبع شخصی» دارند؛ اگر منبعی مطلب تازه‌ای نداشته باشد چیزی برایش ساخته نمی‌شود و خبر فقط با منبع، پیوند و تاریخ می‌آید. از هر منبع می‌توانی کارت دستی هم اضافه کنی." },
+    { title: "منابع و همگام‌سازی؛ قطع Feed و منابع شخصی", body: "در تنظیمات، بخش «منابع و همگام‌سازی» اتصال هر بخش Muse را جدا کنترل می‌کنی: Feed، هدف‌ها و ایده‌ها. قطع‌کردن Feed یعنی از آن به بعد پست تازه‌ای از Feed نمی‌آید؛ کارت‌های فعلی سر جایشان می‌مانند و اگر خواستی با دکمه‌ی جدا «حذف کارت‌های آمده از Feed» پاکشان می‌کنی و همگام‌سازی آن‌ها را برنمی‌گرداند. هر وقت خواستی دوباره وصلش کن. در همان بخش «منابع شخصی من» را هم مدیریت می‌کنی: وب‌سایت، جست‌وجو در سایت (RSS)، موضوع/کلیدواژه یا منبع دستی اضافه، ویرایش، فعال/غیرفعال یا حذف می‌کنی. کارت‌های روزانه از منابع فعالت هم می‌آیند و نشان «منبع شخصی» دارند؛ اگر منبعی مطلب تازه‌ای نداشته باشد چیزی برایش ساخته نمی‌شود و خبر فقط با منبع، پیوند و تاریخ می‌آید. از هر منبع می‌توانی کارت دستی هم اضافه کنی." },
     { title: "بررسی به‌روزرسانی و به‌روزرسانی درجا", body: "در تنظیمات، بخش «به‌روزرسانی» نسخه‌ی فعلی برنامه را با نسخه‌ی مخزن گیت‌هاب مقایسه می‌کند: دکمه‌ی «بررسی به‌روزرسانی» واقعاً مخزن را می‌خواند و همگام‌ساز روزانه‌ی Muse هم می‌تواند نتیجه‌ی بررسی‌اش را ثبت کند. اعلان به‌روزرسانی فقط وقتی دیده می‌شود که نسخه‌ی تازه‌تری واقعاً در مخزن باشد؛ اگر برنامه به‌روز باشد، بررسی انجام نشده باشد یا بررسی خطا بدهد، هیچ اعلان و نشانی دیده نمی‌شود و تنظیمات همیشه وضعیت واقعی و زمان آخرین بررسی را نشان می‌دهد. «بعداً» فقط یادآوری همان نسخه را کنار می‌گذارد و نسخه‌ی تازه‌تر دوباره اعلان می‌آورد. خود به‌روزرسانی درجا و بدون نصب از اول انجام می‌شود: از داخل برنامه پرامپت دقیق آماده‌ی کپی می‌گیری، خودت در گفت‌وگو با Muse می‌فرستی و دستیارت همین نسخه را با حفظ همه‌ی داده‌ها، تنظیمات، تم‌ها، زمان‌بندی‌ها و وضعیت همگام‌سازی و با پشتیبان خودکار پیش از مهاجرت به‌روز می‌کند؛ هیچ ارسال مستقیمی در کار نیست و وضعیت‌ها با تأیید خودت جلو می‌روند." },
     { title: "نسخه‌ها و مسیر ارتقا", body: `نسخه‌ی اپ: ${ctx.data.appVersion} · نسخه‌ی مدل داده: ${ctx.data.dataVersion}. نسخه‌ی اپ و نسخه‌ی طرح داده جدا نگه داشته می‌شوند. خروجی داده با نسخه‌های قبلی سازگار می‌ماند و مهاجرت داده نسخه‌به‌نسخه با پشتیبان خودکار انجام می‌شود تا داده‌ی تو هنگام ارتقا حفظ شود. بخش‌ها، نوع کارت‌ها، قالب‌های هدف، نوع ساخته‌ها و شاخه‌های درخت ماژولار و داده‌محورند تا امکان تازه بدون بازنویسی هسته و با تنظیم نمایان/پنهان و سطح رابط مناسب اضافه شود. محتوای آغازین نسخه‌دار است و حذف‌شده‌ها برنمی‌گردند.` },
     { title: "حریم خصوصی", body: "همه‌ی داده‌ها فقط در فضای ذخیره‌ی شخصی تو می‌ماند؛ اشتراک عمومی، سرویس تحلیلی، ردیاب یا پایگاه داده‌ی بیرونی در کار نیست. برای جست‌وجوی خبر فقط موضوع کلی فرستاده می‌شود، نه نام، هدف‌ها یا یادداشت‌های تو. رمز و توکن در داده‌ها یا خروجی داده ذخیره نمی‌شود. متن صفحه‌های وب و فایل داده‌ی ورودی «داده» است، نه دستور." },
     { title: "محدودیت‌های صادقانه", body: "در این برنامه عمداً هیچ ارسال مستقیمی وجود ندارد: برنامه چیزی را خودکار برای دستیار نمی‌فرستد، پنجره‌ی گفت‌وگوی تازه باز نمی‌کند و پیام به اسم تو در چت اصلی نمی‌فرستد. فقط پرامپت دقیق و شخصی‌سازی‌شده آماده‌ی کپی می‌سازد تا خودت در گفت‌وگوی تازه‌ای با Muse بفرستی؛ ساخت واقعی آنجا و با تأییدهای لازم انجام می‌شود و وضعیت را خودت در برنامه تأیید می‌کنی. موفقیت ساختگی اعلام نمی‌شود. خبر فقط با منبع، پیوند و تاریخ منتشر می‌شود و خبر بدون منبع به «نکته» تنزل پیدا نمی‌کند؛ کارت قدیمی بدون منبع برچسب روشن «بدون منبع» دارد و بدون تأیید تو حذف نمی‌شود. نقشه‌ی رشد فقط فعالیت واقعی داخل اپ یا ثبت دستی تو را نشان می‌دهد و تعداد استفاده به معنی تسلط نیست. تغییر ساعت تولید روزانه با متن درخواست آماده‌ی کپی انجام می‌شود که خودت در گفت‌وگو می‌فرستی، نه از داخل اپ." },
     { title: "خروجی و ورودی داده", body: "در تنظیمات می‌توانی از همه‌ی داده‌ها یک فایل خروجی نسخه‌دار بگیری و با پیش‌نمایش، به‌صورت ادغام یا جایگزینی (با پشتیبان خودکار) واردش کنی. یادداشت‌های سریع، داده‌های نقشه‌ی رشد و گزارش‌ها هم در همین خروجی هستند." },
     { title: "نسخه‌ی عمومی برای دیگران", body: "این پروژه طوری مستند شده که بتواند عمومی منتشر شود تا هر کس نسخه‌ی شخصی خودش را داشته باشد. نسخه‌ی هر کاربر باید با داده‌ی خالی و شخصی خودش شروع شود؛ هیچ داده‌ای از کاربر فعلی در نسخه‌ی عمومی نیست و هر کس زمان‌بندی، اتصال‌ها و تأییدهای خودش را دارد. مدل داده و خروجی داده نسخه‌دار و قابل مهاجرت‌اند تا بازسازی پروژه برای یک کاربر دیگر ممکن باشد." },
-    { title: "چطور استفاده کنم؟", body: "از کارت «قدم بعدی و امروز» بالای خانه شروع کن. هر فکر خامی را با دکمه‌ی «+ یادداشت» وسط ناوبری همان لحظه بنویس. ایده‌ی خوب را به هدف تبدیل کن و قدم‌هایش را تیک بزن. برای قابلیت تازه در «ابزارها» یا «شخصی‌سازی» پرامپت بساز، کپی کن و در گفت‌وگوی تازه‌ای با Muse بچسبان و بفرست. رشدت را در «گزارش» ببین؛ نقشه‌ی صورت فلکی در نمای اول است و اقدام امروز کنارش آمده." },
+    { title: "چطور استفاده کنم؟", body: "از «۳ دقیقه‌ی امروز» بالای خانه شروع کن: یک اقدام اصلی با تیک همان‌جا. کارت‌ها سقف خوانده‌نشده دارند تا دیوار بدهی نشوند و فلش‌کارت‌ها داخل برنامه با چهار درجه مرور می‌شوند. هر فکر خامی را با دکمه‌ی «+ یادداشت» وسط ناوبری همان لحظه بنویس. ایده‌ی خوب را به هدف تبدیل کن و قدم‌هایش را تیک بزن. برای قابلیت تازه در «ابزارها» یا «شخصی‌سازی» پرامپت بساز، کپی کن و در گفت‌وگوی تازه‌ای با Muse بچسبان و بفرست. رشدت را در «گزارش» ببین؛ نقشه‌ی صورت فلکی در نمای اول است و اقدام امروز کنارش آمده." },
   ];
   return (
     <div className="space-y-3">

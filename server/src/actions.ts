@@ -5,9 +5,10 @@
 import { defineAction, z, type ActionsModule, type Ctx } from "@hatch/space-sdk";
 import { eq } from "drizzle-orm";
 import * as schema from "./schema";
+import { compareSemver, disconnectedSections, generationCapped, reviewSchedule, shouldAutoArchive, UNREAD_CAP } from "./logic";
 
-export const APP_VERSION = "1.10.0";
-export const DATA_VERSION = 7;
+export const APP_VERSION = "1.11.0";
+export const DATA_VERSION = 8;
 
 const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
 const now = () => Date.now();
@@ -91,6 +92,10 @@ const settingsSchema = z.object({
     goals: z.boolean().default(true),
     ideas: z.boolean().default(true),
   }).default({ feed: true, goals: true, ideas: true }),
+  // Master sync pause + automatic update-check opt-out + weekly focus goal.
+  syncPaused: z.boolean().default(false),
+  autoUpdateCheck: z.boolean().default(true),
+  weeklyGoalId: z.string().nullable().default(null),
 });
 type Settings = z.infer<typeof settingsSchema>;
 
@@ -117,6 +122,8 @@ const cardSchema = z.object({
   // the name is kept on the card so the badge survives source deletion.
   personalSourceId: z.string().nullable().default(null),
   personalSourceName: z.string().default(""),
+  readAt: z.number().nullable().default(null),
+  archivedAt: z.number().nullable().default(null),
 });
 const ideaSchema = z.object({
   ...syncFields,
@@ -139,6 +146,16 @@ const goalSchema = z.object({
   steps: z.array(z.object({ id: z.string(), title: z.string(), done: z.boolean() })),
   notes: z.array(z.object({ id: z.string(), text: z.string(), createdAt: z.number() })),
   seedKey: z.string().nullable(),
+  // Dated learning plan (30-day style): sessions generated from duration,
+  // daily minutes and practice days; overdue sessions reschedule freely.
+  plan: z.object({
+    durationDays: z.number().int().min(1).max(365),
+    dailyMinutes: z.number().int().min(1).max(600),
+    practiceDays: z.array(z.number().int().min(0).max(6)).default([]),
+    sessions: z.array(z.object({
+      id: z.string(), dateIso: z.string(), title: z.string(), done: z.boolean(),
+    })).default([]),
+  }).nullable().default(null),
 });
 const buildSchema = z.object({
   id: z.string(),
@@ -275,9 +292,9 @@ async function ensureSeed(ctx: Ctx) {
   }));
   for (const n of branchNodes) await putDoc(ctx, "nodes", n.id, n);
   const seedCards: Card[] = [
-    { ...NO_SYNC, id: uid(), kind: "نکته", title: "قدم کوچک، هر روز", body: "برای جلو رفتن لازم نیست هر روز جهش بزرگی بزنی؛ یک قدم کوچک و مشخص که امروز انجام شود، از برنامه‌ی بزرگِ فردا ارزشمندتر است. در بخش هدف‌ها قدم‌هایت را ریز کن و هر روز فقط یکی را تیک بزن.", topic: "بهره‌وری", sourceName: null, sourceUrl: null, publishedAt: null, createdAt: t, liked: false, saved: false, hidden: false, why: "محتوای آغازین عمومی؛ می‌توانی حذفش کنی و دیگر برنمی‌گردد.", dedupeKey: "seed-card-1", seedKey: "seed-card-1", personalSourceId: null, personalSourceName: "" },
-    { ...NO_SYNC, id: uid(), kind: "پیشنهاد", title: "یک ابزار اختصاصی برای خودت بساز", body: "در بخش «شخصی‌سازی» می‌توانی با چند لمس پرامپت دقیق یک ابزار، مهارت یا دستیار فرعی را بسازی، کپی کنی و در گفت‌وگوی تازه‌ای با Muse بچسبانی و بفرستی.", topic: "شخصی‌سازی", sourceName: null, sourceUrl: null, publishedAt: null, createdAt: t - 1000, liked: false, saved: false, hidden: false, why: "محتوای آغازین عمومی برای آشنایی با اپ.", dedupeKey: "seed-card-2", seedKey: "seed-card-2", personalSourceId: null, personalSourceName: "" },
-    { ...NO_SYNC, id: uid(), kind: "نکته", title: "مرور هفتگی نقشه‌ی رشد", body: "در بخش «گزارش» نقشه‌ی رشد صورت فلکی‌ات بر اساس فعالیت واقعی داخل اپ روشن‌تر می‌شود. هفته‌ای یک بار نگاهش کن، روی خوشه‌ها زوم کن و ببین کجا فعال بوده‌ای و قدم بعدی چیست.", topic: "رشد شخصی", sourceName: null, sourceUrl: null, publishedAt: null, createdAt: t - 2000, liked: false, saved: false, hidden: false, why: "محتوای آغازین عمومی برای آشنایی با اپ.", dedupeKey: "seed-card-3", seedKey: "seed-card-3", personalSourceId: null, personalSourceName: "" },
+    { ...NO_SYNC, id: uid(), kind: "نکته", title: "قدم کوچک، هر روز", body: "برای جلو رفتن لازم نیست هر روز جهش بزرگی بزنی؛ یک قدم کوچک و مشخص که امروز انجام شود، از برنامه‌ی بزرگِ فردا ارزشمندتر است. در بخش هدف‌ها قدم‌هایت را ریز کن و هر روز فقط یکی را تیک بزن.", topic: "بهره‌وری", sourceName: null, sourceUrl: null, publishedAt: null, createdAt: t, liked: false, saved: false, hidden: false, why: "محتوای آغازین عمومی؛ می‌توانی حذفش کنی و دیگر برنمی‌گردد.", dedupeKey: "seed-card-1", seedKey: "seed-card-1", personalSourceId: null, personalSourceName: "", readAt: null, archivedAt: null },
+    { ...NO_SYNC, id: uid(), kind: "پیشنهاد", title: "یک ابزار اختصاصی برای خودت بساز", body: "در بخش «شخصی‌سازی» می‌توانی با چند لمس پرامپت دقیق یک ابزار، مهارت یا دستیار فرعی را بسازی، کپی کنی و در گفت‌وگوی تازه‌ای با Muse بچسبانی و بفرستی.", topic: "شخصی‌سازی", sourceName: null, sourceUrl: null, publishedAt: null, createdAt: t - 1000, liked: false, saved: false, hidden: false, why: "محتوای آغازین عمومی برای آشنایی با اپ.", dedupeKey: "seed-card-2", seedKey: "seed-card-2", personalSourceId: null, personalSourceName: "", readAt: null, archivedAt: null },
+    { ...NO_SYNC, id: uid(), kind: "نکته", title: "مرور هفتگی نقشه‌ی رشد", body: "در بخش «گزارش» نقشه‌ی رشد صورت فلکی‌ات بر اساس فعالیت واقعی داخل اپ روشن‌تر می‌شود. هفته‌ای یک بار نگاهش کن، روی خوشه‌ها زوم کن و ببین کجا فعال بوده‌ای و قدم بعدی چیست.", topic: "رشد شخصی", sourceName: null, sourceUrl: null, publishedAt: null, createdAt: t - 2000, liked: false, saved: false, hidden: false, why: "محتوای آغازین عمومی برای آشنایی با اپ.", dedupeKey: "seed-card-3", seedKey: "seed-card-3", personalSourceId: null, personalSourceName: "", readAt: null, archivedAt: null },
   ];
   for (const c of seedCards) await putDoc(ctx, "cards", c.id, c);
   const seedIdeas: Idea[] = [
@@ -293,7 +310,7 @@ async function ensureSeed(ctx: Ctx) {
       { id: uid(), title: "سه روز پشت سر هم انجامش بده", done: false },
       { id: uid(), title: "در یادداشت پیشرفت، نتیجه را بنویس", done: false },
     ],
-    notes: [], seedKey: "seed-goal-1",
+    notes: [], seedKey: "seed-goal-1", plan: null,
   };
   await putDoc(ctx, "goals", seedGoal.id, seedGoal);
   s.seeded = true;
@@ -349,8 +366,27 @@ async function learnFromTopic(ctx: Ctx, topic: string, delta: number, text: stri
 
 const normKey = (s: string) => s.trim().toLowerCase().replace(/\s+/g, " ").slice(0, 160);
 
-async function generateCardsInternal(ctx: Ctx, topic: string, count: number): Promise<{ added: number; error: string | null; fromSources: number; sourcesWithResults: number }> {
+async function generateCardsInternal(ctx: Ctx, topic: string, count: number): Promise<{ added: number; error: string | null; fromSources: number; sourcesWithResults: number; capped: boolean }> {
   const settings = await getSettings(ctx);
+  // Unread cap: never pile up a debt wall. Auto-archive stale unread first.
+  {
+    const all = await loadDocs<Card>(ctx, "cards");
+    for (const c of all) {
+      const parsed = cardSchema.safeParse(c);
+      if (parsed.success && shouldAutoArchive(parsed.data, now())) {
+        await putDoc(ctx, "cards", c.id, { ...parsed.data, archivedAt: now() });
+      }
+    }
+    const unread = all.filter((c) => {
+      const parsed = cardSchema.safeParse(c);
+      return parsed.success && !parsed.data.readAt && !parsed.data.archivedAt && !parsed.data.hidden
+        && !shouldAutoArchive(parsed.data, now());
+    }).length;
+    if (generationCapped(unread)) {
+      return { added: 0, error: null, fromSources: 0, sourcesWithResults: 0, capped: true };
+    }
+    count = Math.min(count, UNREAD_CAP - unread);
+  }
   const learnings = await loadDocs<Learning>(ctx, "learnings");
   const likedTopics = learnings.filter((l) => l.weight > 0).map((l) => l.topic);
   const avoidTopics = learnings.filter((l) => l.weight < 0).map((l) => l.topic);
@@ -419,7 +455,7 @@ async function generateCardsInternal(ctx: Ctx, topic: string, count: number): Pr
   try {
     generated = await ctx.inference.complete(prompt, { schema: genSchema });
   } catch (e) {
-    return { added: 0, error: e instanceof Error ? e.message : "تولید محتوا ناموفق بود", fromSources: 0, sourcesWithResults };
+    return { added: 0, error: e instanceof Error ? e.message : "تولید محتوا ناموفق بود", fromSources: 0, sourcesWithResults, capped: false };
   }
   const existing = await loadDocs<Card>(ctx, "cards");
   const seen = new Set(existing.flatMap((c) => [c.dedupeKey, normKey(c.title), c.sourceUrl ?? ""]));
@@ -447,6 +483,7 @@ async function generateCardsInternal(ctx: Ctx, topic: string, count: number): Pr
       why: g.why.slice(0, 300), dedupeKey, seedKey: null,
       personalSourceId: src?.personalSourceId ?? null,
       personalSourceName: src?.personalSourceName ?? "",
+      readAt: null, archivedAt: null,
     };
     await putDoc(ctx, "cards", card.id, card);
     added++;
@@ -492,13 +529,14 @@ async function generateCardsInternal(ctx: Ctx, topic: string, count: number): Pr
         dedupeKey: normKey(`${top.title}|${top.url}`), seedKey: null,
         personalSourceId: top.personalSourceId ?? null,
         personalSourceName: top.personalSourceName ?? "",
+        readAt: null, archivedAt: null,
       };
       await putDoc(ctx, "cards", card.id, card);
       added++; fromSources++;
       }
     }
   }
-  return { added, error: null, fromSources, sourcesWithResults };
+  return { added, error: null, fromSources, sourcesWithResults, capped: false };
 }
 
 function tehranDayKey(d = new Date()): string {
@@ -775,6 +813,20 @@ async function migrateDataModel(ctx: Ctx): Promise<Settings> {
       if (parsed.success) await putDoc(ctx, "cards", String(raw.id), parsed.data);
     }
   }
+  if (s.schemaVersion < 8) {
+    // v7 -> v8: card read/archive state, goal learning plans, sync pause /
+    // auto-update-check / weekly-goal settings (defaults fill in).
+    for (const raw of await loadDocs<Record<string, unknown>>(ctx, "cards")) {
+      if ("readAt" in raw) continue;
+      const parsed = cardSchema.safeParse(raw);
+      if (parsed.success) await putDoc(ctx, "cards", String(raw.id), parsed.data);
+    }
+    for (const raw of await loadDocs<Record<string, unknown>>(ctx, "goals")) {
+      if ("plan" in raw) continue;
+      const parsed = goalSchema.safeParse(raw);
+      if (parsed.success) await putDoc(ctx, "goals", String(raw.id), parsed.data);
+    }
+  }
   s.schemaVersion = DATA_VERSION;
   await saveSettings(ctx, s);
   return s;
@@ -814,11 +866,6 @@ async function syncStatus(ctx: Ctx) {
 // this existing Space in place, preserving all data. See docs/UPDATE.md.
 const UPDATE_PACKAGE_URL = "https://raw.githubusercontent.com/soroushse7o/Muse-Farsi/main/package.json";
 const UPDATE_CHANGELOG_URL = "https://raw.githubusercontent.com/soroushse7o/Muse-Farsi/main/CHANGELOG.md";
-function compareSemver(a: string, b: string): number {
-  const pa = a.split(".").map(Number); const pb = b.split(".").map(Number);
-  for (let i = 0; i < 3; i++) { const d = (pa[i] ?? 0) - (pb[i] ?? 0); if (d !== 0) return d; }
-  return 0;
-}
 function normalizeUpdateStatus(raw: UpdateStatus): UpdateStatus {
   // Recompute against the RUNNING app version: after an in-place update the
   // stored status may name the version just installed, which must no
@@ -923,7 +970,7 @@ export const Actions = {
     response: okResponse,
     async handler(ctx, args) {
       const prev = await getSettings(ctx);
-      const next = { ...args.settings, seeded: prev.seeded, deletedSeedKeys: prev.deletedSeedKeys, deletedSyncKeys: prev.deletedSyncKeys, lastDailyDate: prev.lastDailyDate, schemaVersion: prev.schemaVersion, updateStatus: prev.updateStatus, dismissedUpdateVersion: prev.dismissedUpdateVersion, updatePrompt: prev.updatePrompt, syncConnections: prev.syncConnections };
+      const next = { ...args.settings, seeded: prev.seeded, deletedSeedKeys: prev.deletedSeedKeys, deletedSyncKeys: prev.deletedSyncKeys, lastDailyDate: prev.lastDailyDate, schemaVersion: prev.schemaVersion, updateStatus: prev.updateStatus, dismissedUpdateVersion: prev.dismissedUpdateVersion, updatePrompt: prev.updatePrompt, syncConnections: prev.syncConnections, syncPaused: prev.syncPaused, autoUpdateCheck: prev.autoUpdateCheck };
       await saveSettings(ctx, next);
       ctx.invalidateQueries();
       return { ok: true };
@@ -973,7 +1020,7 @@ export const Actions = {
   generateCards: defineAction({
     description: "Generates fresh Persian feed cards, optionally about a topic; news cards always carry source, link and date.",
     request: z.object({ topic: z.string().max(120).default(""), count: z.number().int().min(1).max(10).default(5) }),
-    response: z.object({ added: z.number(), error: z.string().nullable(), fromSources: z.number(), sourcesWithResults: z.number() }),
+    response: z.object({ added: z.number(), error: z.string().nullable(), fromSources: z.number(), sourcesWithResults: z.number(), capped: z.boolean() }),
     async handler(ctx, args) {
       const r = await generateCardsInternal(ctx, args.topic.trim(), args.count);
       if (r.added > 0) {
@@ -987,20 +1034,20 @@ export const Actions = {
   dailyRefresh: defineAction({
     description: "Daily job: adds up to 5 fresh non-duplicate Persian cards; never deletes or overwrites goals, saved items, notes or settings, and is idempotent per Tehran day.",
     request: z.object({}),
-    response: z.object({ added: z.number(), skipped: z.boolean(), error: z.string().nullable(), fromSources: z.number().default(0) }),
+    response: z.object({ added: z.number(), skipped: z.boolean(), error: z.string().nullable(), fromSources: z.number().default(0), capped: z.boolean().default(false) }),
     async handler(ctx) {
       await ensureSeed(ctx);
       const s = await getSettings(ctx);
       const today = tehranDayKey();
-      if (s.lastDailyDate === today) return { added: 0, skipped: true, error: null, fromSources: 0 };
+      if (s.lastDailyDate === today) return { added: 0, skipped: true, error: null, fromSources: 0, capped: false };
       const r = await generateCardsInternal(ctx, "", 5);
-      if (r.error) return { added: 0, skipped: false, error: r.error, fromSources: 0 };
+      if (r.error) return { added: 0, skipped: false, error: r.error, fromSources: 0, capped: false };
       const s2 = await getSettings(ctx);
       s2.lastDailyDate = today;
       await saveSettings(ctx, s2);
       await recordActivity(ctx, { dedupeKey: `daily:${today}`, type: "daily-refresh", label: `کارت‌های روزانه (${r.added} کارت)`, branch: "استفاده از دستیار", leafLabel: "کارت‌های روزانه" });
       ctx.invalidateQueries();
-      return { added: r.added, skipped: false, error: null, fromSources: r.fromSources };
+      return { added: r.added, skipped: false, error: null, fromSources: r.fromSources, capped: r.capped };
     },
   }),
 
@@ -1130,7 +1177,7 @@ export const Actions = {
         ...NO_SYNC, currentState: "", updatedAt: 0, id: uid(), title: idea.title, desc: idea.desc, category: "پروژه‌ی شخصی",
         targetJalali: null, targetIso: null, status: "active", createdAt: now(),
         steps: stepTitles.filter(Boolean).map((t) => ({ id: uid(), title: t, done: false })),
-        notes: [], seedKey: null,
+        notes: [], seedKey: null, plan: null,
       };
       await putDoc(ctx, "goals", goal.id, goal);
       idea.status = "saved";
@@ -1394,7 +1441,7 @@ export const Actions = {
         ...NO_SYNC, currentState: "", updatedAt: 0, id: uid(), title, desc: note.text, category: "پروژه‌ی شخصی",
         targetJalali: null, targetIso: null, status: "active", createdAt: now(),
         steps: [{ id: uid(), title: "اولین قدم کوچک را مشخص و انجام بده", done: false }],
-        notes: [], seedKey: null,
+        notes: [], seedKey: null, plan: null,
       };
       await putDoc(ctx, "goals", goal.id, goal);
       note.convertedGoalId = goal.id;
@@ -1518,10 +1565,11 @@ export const Actions = {
       // Connection switches are enforced here, server-side: a disconnected
       // section's incoming items are skipped even if the agent sends them.
       const conn = settings.syncConnections;
-      const disconnected: string[] = [];
-      if (!conn.feed && args.cards.length) disconnected.push("feed");
-      if (!conn.goals && (args.goals.length || args.nodes.length)) disconnected.push("goals");
-      if (!conn.ideas && args.ideas.length) disconnected.push("ideas");
+      const paused = settings.syncPaused;
+      const disconnected = disconnectedSections(conn, paused, {
+        goals: args.goals.length, cards: args.cards.length,
+        ideas: args.ideas.length, nodes: args.nodes.length,
+      });
       const syncedAt = args.syncedAt ?? now();
       const tombstones = new Set(settings.deletedSyncKeys);
       const created = { goals: 0, cards: 0, ideas: 0, nodes: 0 };
@@ -1536,7 +1584,7 @@ export const Actions = {
 
       // ---- Goals (Muse Goals is the source of truth for synced goals) ----
       const goals = await loadDocs<Goal>(ctx, "goals");
-      for (const g of conn.goals ? args.goals : []) {
+      for (const g of conn.goals && !paused ? args.goals : []) {
         const key = `muse-goals:${g.sourceId}`;
         if (tombstones.has(key)) { skipped.goals++; continue; }
         const content = {
@@ -1577,7 +1625,7 @@ export const Actions = {
             id: uid(), title: content.title, desc: content.desc, category: content.category,
             targetJalali: content.targetJalali, targetIso: content.targetIso,
             status: content.status, createdAt: syncedAt,
-            steps: mergeSteps([]), notes: mergeNotes([]), seedKey: null,
+            steps: mergeSteps([]), notes: mergeNotes([]), seedKey: null, plan: null,
           };
           await putDoc(ctx, "goals", goal.id, goal);
           goals.push(goal);
@@ -1610,7 +1658,7 @@ export const Actions = {
 
       // ---- Cards (Muse Feed, one-way; Persian text supplied by the agent) ----
       const cards = await loadDocs<Card>(ctx, "cards");
-      for (const c of conn.feed ? args.cards : []) {
+      for (const c of conn.feed && !paused ? args.cards : []) {
         const key = `muse-feed:${c.sourceId}`;
         if (tombstones.has(key)) { skipped.cards++; continue; }
         const sourceUrl = validUrl(c.sourceUrl);
@@ -1633,7 +1681,7 @@ export const Actions = {
             liked: false, saved: false, hidden: false,
             why: "از Feed Muse به فارسی همگام شده است.",
             dedupeKey: `sync:muse-feed:${c.sourceId}`, seedKey: null,
-            personalSourceId: null, personalSourceName: "",
+            personalSourceId: null, personalSourceName: "", readAt: null, archivedAt: null,
           };
           await putDoc(ctx, "cards", card.id, card);
           cards.push(card);
@@ -1653,7 +1701,7 @@ export const Actions = {
 
       // ---- Ideas (Muse Ideas, one-way read) ----
       const ideas = await loadDocs<Idea>(ctx, "ideas");
-      for (const i of conn.ideas ? args.ideas : []) {
+      for (const i of conn.ideas && !paused ? args.ideas : []) {
         const key = `muse-ideas:${i.sourceId}`;
         if (tombstones.has(key)) { skipped.ideas++; continue; }
         const content = {
@@ -1689,7 +1737,7 @@ export const Actions = {
 
       // ---- Growth leaves (real synced-goal progress only, no fake counts) ----
       const nodes = await loadDocs<TreeNode>(ctx, "nodes");
-      for (const n of conn.goals ? args.nodes : []) {
+      for (const n of conn.goals && !paused ? args.nodes : []) {
         const key = `muse-goals:node:${n.sourceId}`;
         if (tombstones.has(key) || tombstones.has(`muse-goals:${n.sourceId}`)) { skipped.nodes++; continue; }
         const branch = n.branch?.trim() ? n.branch.trim() : "هدف‌ها و دستاوردها";
@@ -1731,9 +1779,9 @@ export const Actions = {
         }
       }
 
-      if (!conn.goals) { skipped.goals += args.goals.length; skipped.nodes += args.nodes.length; }
-      if (!conn.feed) skipped.cards += args.cards.length;
-      if (!conn.ideas) skipped.ideas += args.ideas.length;
+      if (!conn.goals || paused) { skipped.goals += args.goals.length; skipped.nodes += args.nodes.length; }
+      if (!conn.feed || paused) skipped.cards += args.cards.length;
+      if (!conn.ideas || paused) skipped.ideas += args.ideas.length;
       const withTotal = (c: typeof created) => ({ ...c, total: c.goals + c.cards + c.ideas + c.nodes });
       const counts: Record<string, number> = {};
       for (const [name, c] of [["created", created], ["updated", updated], ["skipped", skipped]] as const) {
@@ -1742,6 +1790,7 @@ export const Actions = {
       }
       counts.conflicts = conflicts;
       const connNotes = disconnected.map((d) =>
+        paused ? "همگام‌سازی کاملاً متوقف است؛ این بخش رد شد" :
         d === "feed" ? "Feed قطع است؛ کارت‌های Feed رد شدند" :
         d === "goals" ? "هدف‌ها قطع است؛ هدف‌ها و برگ‌ها رد شدند" :
         "ایده‌ها قطع است؛ ایده‌ها رد شدند");
@@ -1840,12 +1889,18 @@ export const Actions = {
 
   deleteSource: defineAction({
     description: "Deletes a personal source. Cards already created from it stay and keep their «منبع شخصی» badge.",
-    request: z.object({ id: z.string() }),
-    response: okResponse,
+    request: z.object({ id: z.string(), deleteCards: z.boolean().optional() }),
+    response: z.object({ ok: z.boolean(), deletedCards: z.number() }),
     async handler(ctx, args) {
+      let deletedCards = 0;
+      if (args.deleteCards) {
+        for (const c of await loadDocs<Card>(ctx, "cards")) {
+          if (c.personalSourceId === args.id) { await deleteDoc(ctx, c.id); deletedCards++; }
+        }
+      }
       await deleteDoc(ctx, args.id);
       ctx.invalidateQueries();
-      return { ok: true };
+      return { ok: true, deletedCards };
     },
   }),
 
@@ -1889,10 +1944,128 @@ export const Actions = {
         why: `خودت دستی از منبع شخصی «${src.name}» اضافه‌اش کردی.`,
         dedupeKey: `manual:${uid()}`, seedKey: null,
         personalSourceId: src.id, personalSourceName: src.name,
+        readAt: null, archivedAt: null,
       };
       await putDoc(ctx, "cards", card.id, card);
       ctx.invalidateQueries();
       return { ok: true, error: null };
+    },
+  }),
+
+  markCardRead: defineAction({
+    description: "Marks a feed card as read (or unread), feeding the unread cap that prevents a debt wall.",
+    request: z.object({ id: z.string(), read: z.boolean() }),
+    response: okResponse,
+    async handler(ctx, args) {
+      const card = (await loadDocs<Card>(ctx, "cards")).find((c) => c.id === args.id);
+      if (!card) return { ok: false };
+      const parsed = cardSchema.safeParse(card);
+      if (!parsed.success) return { ok: false };
+      await putDoc(ctx, "cards", card.id, { ...parsed.data, readAt: args.read ? now() : null });
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  archiveCard: defineAction({
+    description: "Archives a feed card («رد کن») or restores it; archived cards leave the feed without being deleted.",
+    request: z.object({ id: z.string(), archived: z.boolean() }),
+    response: okResponse,
+    async handler(ctx, args) {
+      const card = (await loadDocs<Card>(ctx, "cards")).find((c) => c.id === args.id);
+      if (!card) return { ok: false };
+      const parsed = cardSchema.safeParse(card);
+      if (!parsed.success) return { ok: false };
+      await putDoc(ctx, "cards", card.id, {
+        ...parsed.data,
+        archivedAt: args.archived ? now() : null,
+        readAt: args.archived ? (parsed.data.readAt ?? now()) : parsed.data.readAt,
+      });
+      ctx.invalidateQueries();
+      return { ok: true };
+    },
+  }),
+
+  saveFlashcard: defineAction({
+    description: "Creates or edits a flashcard for in-app spaced review.",
+    request: z.object({
+      id: z.string().max(80).optional(),
+      deck: z.string().trim().min(1).max(120),
+      front: z.string().trim().min(1).max(2000),
+      back: z.string().trim().min(1).max(4000),
+    }),
+    response: z.object({ ok: z.boolean(), id: z.string() }),
+    async handler(ctx, args) {
+      const existing = args.id
+        ? (await loadDocs<z.infer<typeof flashcardSchema>>(ctx, "flashcards")).find((x) => x.id === args.id)
+        : undefined;
+      const card = {
+        id: existing?.id ?? uid(), deck: args.deck, front: args.front, back: args.back,
+        stability: existing?.stability ?? 0, difficulty: existing?.difficulty ?? 0,
+        reps: existing?.reps ?? 0, lapses: existing?.lapses ?? 0,
+        dueAt: existing?.dueAt ?? now(), lastReviewAt: existing?.lastReviewAt ?? null,
+        createdAt: existing?.createdAt ?? now(),
+      };
+      await putDoc(ctx, "flashcards", card.id, card);
+      ctx.invalidateQueries();
+      return { ok: true, id: card.id };
+    },
+  }),
+
+  reviewFlashcard: defineAction({
+    description: "Grades an in-app flashcard review (again/hard/good/easy) and schedules the next review with basic spaced repetition.",
+    request: z.object({ id: z.string(), grade: z.enum(["again", "hard", "good", "easy"]) }),
+    response: z.object({ ok: z.boolean(), dueAt: z.number().nullable() }),
+    async handler(ctx, args) {
+      const card = (await loadDocs<z.infer<typeof flashcardSchema>>(ctx, "flashcards")).find((x) => x.id === args.id);
+      if (!card) return { ok: false, dueAt: null };
+      const parsed = flashcardSchema.safeParse(card);
+      if (!parsed.success) return { ok: false, dueAt: null };
+      const sched = reviewSchedule(parsed.data, args.grade, now());
+      await putDoc(ctx, "flashcards", card.id, {
+        ...parsed.data, dueAt: sched.dueAt, stability: sched.stability,
+        reps: sched.reps, lapses: sched.lapses, lastReviewAt: now(),
+      });
+      await recordActivity(ctx, {
+        dedupeKey: `flashcard-review:${tehranDayKey()}`,
+        type: "flashcard-review", label: "مرور فلش‌کارت در برنامه",
+        branch: "یادگیری‌ها", leafLabel: parsed.data.deck,
+        desc: "مرور واقعی فلش‌کارت با درجه‌بندی", refType: "flashcard", refId: card.id,
+      });
+      ctx.invalidateQueries();
+      return { ok: true, dueAt: sched.dueAt };
+    },
+  }),
+
+  setPrivacySwitches: defineAction({
+    description: "Master privacy switches: pause all Muse sync (enforced server-side in applySync) and/or disable the automatic daily update check (manual check still works).",
+    request: z.object({ syncPaused: z.boolean().optional(), autoUpdateCheck: z.boolean().optional() }),
+    response: z.object({ ok: z.boolean(), syncPaused: z.boolean(), autoUpdateCheck: z.boolean() }),
+    async handler(ctx, args) {
+      const s = await getSettings(ctx);
+      if (args.syncPaused !== undefined) s.syncPaused = args.syncPaused;
+      if (args.autoUpdateCheck !== undefined) s.autoUpdateCheck = args.autoUpdateCheck;
+      await saveSettings(ctx, s);
+      ctx.invalidateQueries();
+      return { ok: true, syncPaused: s.syncPaused, autoUpdateCheck: s.autoUpdateCheck };
+    },
+  }),
+
+  purgeTraces: defineAction({
+    description: "Purges sync traces on explicit user request: deletion tombstones, sync logs and old automatic backups. Returns exact counts purged.",
+    request: z.object({}),
+    response: z.object({ ok: z.boolean(), tombstones: z.number(), syncLogs: z.number(), backups: z.number() }),
+    async handler(ctx) {
+      const s = await getSettings(ctx);
+      const tombstones = s.deletedSyncKeys.length;
+      s.deletedSyncKeys = [];
+      await saveSettings(ctx, s);
+      let syncLogs = 0;
+      for (const log of await loadDocs<{ id: string }>(ctx, "syncLogs")) { await deleteDoc(ctx, log.id); syncLogs++; }
+      let backups = 0;
+      for (const row of await loadBackupRows(ctx)) { await deleteDoc(ctx, row.id); backups++; }
+      ctx.invalidateQueries();
+      return { ok: true, tombstones, syncLogs, backups };
     },
   }),
 
@@ -1945,6 +2118,11 @@ export const Actions = {
     }),
     response: updateStatusSchema,
     async handler(ctx, args) {
+      const settings = await getSettings(ctx);
+      if (!settings.autoUpdateCheck && (args.source ?? "daily-agent") === "daily-agent") {
+        // Automatic update check is off: keep the stored status untouched.
+        return normalizeUpdateStatus(settings.updateStatus);
+      }
       return await storeUpdateStatus(ctx, {
         currentVersion: APP_VERSION, latestVersion: args.latestVersion,
         updateAvailable: compareSemver(args.latestVersion, APP_VERSION) > 0,
@@ -1987,9 +2165,9 @@ export const Actions = {
 
   exportData: defineAction({
     description: "Exports all app data as versioned JSON, including Muse sync identity fields, sync log and the last update-check status (no secrets or tokens).",
-    request: z.object({}),
+    request: z.object({ includePersonal: z.boolean().optional() }),
     response: z.object({ payloadJson: z.string() }),
-    async handler(ctx) {
+    async handler(ctx, args) {
       const settings = await getSettings(ctx);
       const data: Record<string, unknown> = {
         app: "muse-farsi", appVersion: APP_VERSION, dataVersion: DATA_VERSION,
@@ -1999,6 +2177,11 @@ export const Actions = {
         updateStatus: normalizeUpdateStatus(settings.updateStatus),
       };
       for (const c of COLLECTIONS) data[c] = await loadDocs(ctx, c);
+      if (args.includePersonal === false) {
+        // Safer export: no quick notes, no goals, no learnings.
+        data.notes = []; data.goals = []; data.learnings = [];
+        data.excludedPersonal = true;
+      }
       return { payloadJson: JSON.stringify(data, null, 2) };
     },
   }),
