@@ -6,8 +6,8 @@ import { defineAction, z, type ActionsModule, type Ctx } from "@hatch/space-sdk"
 import { eq } from "drizzle-orm";
 import * as schema from "./schema";
 
-export const APP_VERSION = "1.7.2";
-export const DATA_VERSION = 5;
+export const APP_VERSION = "1.8.0";
+export const DATA_VERSION = 6;
 
 const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
 const now = () => Date.now();
@@ -43,10 +43,28 @@ const settingsSchema = z.object({
   seeded: z.boolean().default(false),
   deletedSeedKeys: z.array(z.string()).default([]),
   lastDailyDate: z.string().nullable().default(null),
+  // Data-model version stored with the data; drives stepwise migration
+  // (with an automatic backup first) when an older export is imported.
+  schemaVersion: z.number().int().min(1).max(99).default(5),
+  // Synced records the user deleted in-app ("source:sourceId"): sync must
+  // never resurrect them; deletions do not propagate in either direction.
+  deletedSyncKeys: z.array(z.string()).default([]),
 });
 type Settings = z.infer<typeof settingsSchema>;
 
+// Sync identity (data model v6): records mirrored from Muse sections by the
+// user's own agent carry where they came from, so applySync can upsert by
+// (syncSource, syncSourceId) without duplicates. Null = purely local record.
+const syncFields = {
+  syncSource: z.enum(["muse-goals", "muse-feed", "muse-ideas"]).nullable().default(null),
+  syncSourceId: z.string().nullable().default(null),
+  syncSourceUpdatedAt: z.number().nullable().default(null),
+  syncedAt: z.number().nullable().default(null),
+  syncHash: z.string().nullable().default(null),
+};
+const NO_SYNC = { syncSource: null, syncSourceId: null, syncSourceUpdatedAt: null, syncedAt: null, syncHash: null } as const;
 const cardSchema = z.object({
+  ...syncFields,
   id: z.string(), kind: z.enum(["خبر", "نکته", "پیشنهاد"]),
   title: z.string(), body: z.string(), topic: z.string(),
   sourceName: z.string().nullable(), sourceUrl: z.string().nullable(),
@@ -55,6 +73,7 @@ const cardSchema = z.object({
   why: z.string(), dedupeKey: z.string(), seedKey: z.string().nullable(),
 });
 const ideaSchema = z.object({
+  ...syncFields,
   id: z.string(), title: z.string(), desc: z.string(), topic: z.string(),
   timeEst: z.string(), difficulty: z.string(), firstStep: z.string(),
   status: z.enum(["new", "saved", "rejected"]), rejectReason: z.string(),
@@ -62,6 +81,12 @@ const ideaSchema = z.object({
   convertedGoalId: z.string().nullable().default(null),
 });
 const goalSchema = z.object({
+  ...syncFields,
+  // Latest known state/progress text from Muse Goals (synced goals only)
+  // and the last explicit in-app edit time, used for conflict resolution:
+  // a newer explicit user edit is never overwritten by an older sync.
+  currentState: z.string().default(""),
+  updatedAt: z.number().default(0),
   id: z.string(), title: z.string(), desc: z.string(), category: z.string(),
   targetJalali: z.string().nullable(), targetIso: z.string().nullable(),
   status: z.enum(["active", "archived", "done"]), createdAt: z.number(),
@@ -86,6 +111,7 @@ const buildSchema = z.object({
   createdAt: z.number(),
 });
 const nodeSchema = z.object({
+  ...syncFields,
   id: z.string(), parentId: z.string().nullable(), branch: z.string(),
   label: z.string(), kind: z.enum(["branch", "leaf"]),
   desc: z.string(), source: z.string(), note: z.string(),
@@ -118,6 +144,12 @@ const flashcardSchema = z.object({
   dueAt: z.number(), lastReviewAt: z.number().nullable().default(null),
   createdAt: z.number(),
 });
+const syncLogSchema = z.object({
+  id: z.string(), runId: z.string(), syncedAt: z.number(),
+  counts: z.record(z.string(), z.number()).default({}),
+  notes: z.string().default(""), error: z.string().nullable().default(null),
+  createdAt: z.number(),
+});
 const learningSchema = z.object({
   id: z.string(), text: z.string(), topic: z.string(),
   weight: z.number(), createdAt: z.number(),
@@ -132,8 +164,9 @@ type AppEvent = z.infer<typeof eventSchema>;
 type Learning = z.infer<typeof learningSchema>;
 type QuickNote = z.infer<typeof noteSchema>;
 type ModuleItem = z.infer<typeof moduleItemSchema>;
+type SyncLog = z.infer<typeof syncLogSchema>;
 
-const COLLECTIONS = ["cards", "ideas", "goals", "builds", "nodes", "events", "learnings", "notes", "moduleItems", "flashcards"] as const;
+const COLLECTIONS = ["cards", "ideas", "goals", "builds", "nodes", "events", "learnings", "notes", "moduleItems", "flashcards", "syncLogs"] as const;
 type Collection = (typeof COLLECTIONS)[number] | "settings" | "backups";
 
 async function loadDocs<T>(ctx: Ctx, collection: Collection): Promise<T[]> {
@@ -177,25 +210,25 @@ async function ensureSeed(ctx: Ctx) {
   if (s.seeded) return s;
   const t = now();
   const branchNodes: TreeNode[] = BRANCHES.map((b, i) => ({
-    id: `branch-${i}`, parentId: null, branch: b, label: b, kind: "branch",
+    ...NO_SYNC, id: `branch-${i}`, parentId: null, branch: b, label: b, kind: "branch",
     desc: "", source: "ساختار آغازین", note: "", usageCount: 0,
     refType: null, refId: null, dedupeKey: `branch:${b}`, tag: null,
     createdAt: t, lastActivityAt: t,
   }));
   for (const n of branchNodes) await putDoc(ctx, "nodes", n.id, n);
   const seedCards: Card[] = [
-    { id: uid(), kind: "نکته", title: "قدم کوچک، هر روز", body: "برای جلو رفتن لازم نیست هر روز جهش بزرگی بزنی؛ یک قدم کوچک و مشخص که امروز انجام شود، از برنامه‌ی بزرگِ فردا ارزشمندتر است. در بخش هدف‌ها قدم‌هایت را ریز کن و هر روز فقط یکی را تیک بزن.", topic: "بهره‌وری", sourceName: null, sourceUrl: null, publishedAt: null, createdAt: t, liked: false, saved: false, hidden: false, why: "محتوای آغازین عمومی؛ می‌توانی حذفش کنی و دیگر برنمی‌گردد.", dedupeKey: "seed-card-1", seedKey: "seed-card-1" },
-    { id: uid(), kind: "پیشنهاد", title: "یک ابزار اختصاصی برای خودت بساز", body: "در بخش «شخصی‌سازی» می‌توانی با چند لمس پرامپت دقیق یک ابزار، مهارت یا دستیار فرعی را بسازی، کپی کنی و در گفت‌وگوی تازه‌ای با Muse بچسبانی و بفرستی.", topic: "شخصی‌سازی", sourceName: null, sourceUrl: null, publishedAt: null, createdAt: t - 1000, liked: false, saved: false, hidden: false, why: "محتوای آغازین عمومی برای آشنایی با اپ.", dedupeKey: "seed-card-2", seedKey: "seed-card-2" },
-    { id: uid(), kind: "نکته", title: "مرور هفتگی نقشه‌ی رشد", body: "در بخش «گزارش» نقشه‌ی رشد صورت فلکی‌ات بر اساس فعالیت واقعی داخل اپ روشن‌تر می‌شود. هفته‌ای یک بار نگاهش کن، روی خوشه‌ها زوم کن و ببین کجا فعال بوده‌ای و قدم بعدی چیست.", topic: "رشد شخصی", sourceName: null, sourceUrl: null, publishedAt: null, createdAt: t - 2000, liked: false, saved: false, hidden: false, why: "محتوای آغازین عمومی برای آشنایی با اپ.", dedupeKey: "seed-card-3", seedKey: "seed-card-3" },
+    { ...NO_SYNC, id: uid(), kind: "نکته", title: "قدم کوچک، هر روز", body: "برای جلو رفتن لازم نیست هر روز جهش بزرگی بزنی؛ یک قدم کوچک و مشخص که امروز انجام شود، از برنامه‌ی بزرگِ فردا ارزشمندتر است. در بخش هدف‌ها قدم‌هایت را ریز کن و هر روز فقط یکی را تیک بزن.", topic: "بهره‌وری", sourceName: null, sourceUrl: null, publishedAt: null, createdAt: t, liked: false, saved: false, hidden: false, why: "محتوای آغازین عمومی؛ می‌توانی حذفش کنی و دیگر برنمی‌گردد.", dedupeKey: "seed-card-1", seedKey: "seed-card-1" },
+    { ...NO_SYNC, id: uid(), kind: "پیشنهاد", title: "یک ابزار اختصاصی برای خودت بساز", body: "در بخش «شخصی‌سازی» می‌توانی با چند لمس پرامپت دقیق یک ابزار، مهارت یا دستیار فرعی را بسازی، کپی کنی و در گفت‌وگوی تازه‌ای با Muse بچسبانی و بفرستی.", topic: "شخصی‌سازی", sourceName: null, sourceUrl: null, publishedAt: null, createdAt: t - 1000, liked: false, saved: false, hidden: false, why: "محتوای آغازین عمومی برای آشنایی با اپ.", dedupeKey: "seed-card-2", seedKey: "seed-card-2" },
+    { ...NO_SYNC, id: uid(), kind: "نکته", title: "مرور هفتگی نقشه‌ی رشد", body: "در بخش «گزارش» نقشه‌ی رشد صورت فلکی‌ات بر اساس فعالیت واقعی داخل اپ روشن‌تر می‌شود. هفته‌ای یک بار نگاهش کن، روی خوشه‌ها زوم کن و ببین کجا فعال بوده‌ای و قدم بعدی چیست.", topic: "رشد شخصی", sourceName: null, sourceUrl: null, publishedAt: null, createdAt: t - 2000, liked: false, saved: false, hidden: false, why: "محتوای آغازین عمومی برای آشنایی با اپ.", dedupeKey: "seed-card-3", seedKey: "seed-card-3" },
   ];
   for (const c of seedCards) await putDoc(ctx, "cards", c.id, c);
   const seedIdeas: Idea[] = [
-    { id: uid(), title: "یک دفترچه‌ی ایده‌ی روزانه", desc: "هر روز فقط یک ایده‌ی کوچک بنویس؛ بعد از یک ماه، بهترین‌ها را به هدف تبدیل کن.", topic: "خلاقیت", timeEst: "۵ دقیقه در روز", difficulty: "آسان", firstStep: "همین امروز اولین ایده را در بخش ایده‌ها ثبت کن.", status: "new", rejectReason: "", createdAt: t, seedKey: "seed-idea-1", convertedGoalId: null },
-    { id: uid(), title: "یادگیری یک مهارت در ۳۰ روز", desc: "یک مهارت مشخص انتخاب کن و روزی ۲۰ دقیقه تمرین کن؛ پیشرفت را با قدم‌های کوچک در هدف‌ها دنبال کن.", topic: "یادگیری", timeEst: "۲۰ دقیقه در روز", difficulty: "متوسط", firstStep: "مهارت را انتخاب و اولین جلسه‌ی تمرین را امروز انجام بده.", status: "new", rejectReason: "", createdAt: t - 1000, seedKey: "seed-idea-2", convertedGoalId: null },
+    { ...NO_SYNC, id: uid(), title: "یک دفترچه‌ی ایده‌ی روزانه", desc: "هر روز فقط یک ایده‌ی کوچک بنویس؛ بعد از یک ماه، بهترین‌ها را به هدف تبدیل کن.", topic: "خلاقیت", timeEst: "۵ دقیقه در روز", difficulty: "آسان", firstStep: "همین امروز اولین ایده را در بخش ایده‌ها ثبت کن.", status: "new", rejectReason: "", createdAt: t, seedKey: "seed-idea-1", convertedGoalId: null },
+    { ...NO_SYNC, id: uid(), title: "یادگیری یک مهارت در ۳۰ روز", desc: "یک مهارت مشخص انتخاب کن و روزی ۲۰ دقیقه تمرین کن؛ پیشرفت را با قدم‌های کوچک در هدف‌ها دنبال کن.", topic: "یادگیری", timeEst: "۲۰ دقیقه در روز", difficulty: "متوسط", firstStep: "مهارت را انتخاب و اولین جلسه‌ی تمرین را امروز انجام بده.", status: "new", rejectReason: "", createdAt: t - 1000, seedKey: "seed-idea-2", convertedGoalId: null },
   ];
   for (const i of seedIdeas) await putDoc(ctx, "ideas", i.id, i);
   const seedGoal: Goal = {
-    id: uid(), title: "نمونه: شروع یک عادت تازه", desc: "این هدف نمونه و قابل ویرایش یا حذف است؛ با هدف واقعی خودت جایگزینش کن.",
+    ...NO_SYNC, currentState: "", updatedAt: 0, id: uid(), title: "نمونه: شروع یک عادت تازه", desc: "این هدف نمونه و قابل ویرایش یا حذف است؛ با هدف واقعی خودت جایگزینش کن.",
     category: "پروژه‌ی شخصی", targetJalali: null, targetIso: null, status: "active", createdAt: t,
     steps: [
       { id: uid(), title: "عادت را دقیق و کوچک تعریف کن", done: false },
@@ -230,7 +263,7 @@ async function recordActivity(ctx: Ctx, opts: {
     } else {
       const parent = nodes.find((n) => n.kind === "branch" && n.branch === opts.branch);
       const node: TreeNode = {
-        id: uid(), parentId: parent?.id ?? null, branch: opts.branch,
+        ...NO_SYNC, id: uid(), parentId: parent?.id ?? null, branch: opts.branch,
         label: opts.leafLabel, kind: "leaf", desc: opts.desc ?? "",
         source: "فعالیت داخل اپ", note: "", usageCount: 1,
         refType: opts.refType ?? null, refId: opts.refId ?? null,
@@ -320,7 +353,7 @@ async function generateCardsInternal(ctx: Ctx, topic: string, count: number): Pr
     if (seen.has(dedupeKey) || seen.has(normKey(g.title)) || (isNews && src?.url && seen.has(src.url))) continue;
     seen.add(dedupeKey); seen.add(normKey(g.title));
     const card: Card = {
-      id: uid(), kind: isNews ? "خبر" : g.kind,
+      ...NO_SYNC, id: uid(), kind: isNews ? "خبر" : g.kind,
       title: g.title.slice(0, 200), body: g.body.slice(0, 1200), topic: g.topic.slice(0, 60),
       sourceName: isNews ? src?.source ?? null : null,
       sourceUrl: isNews ? src?.url ?? null : null,
@@ -513,7 +546,7 @@ async function snapshotBackup(ctx: Ctx): Promise<string> {
 const COLLECTION_SCHEMAS: Record<string, z.ZodType> = {
   cards: cardSchema, ideas: ideaSchema, goals: goalSchema, builds: buildSchema,
   nodes: nodeSchema, events: eventSchema, learnings: learningSchema, notes: noteSchema,
-  moduleItems: moduleItemSchema, flashcards: flashcardSchema,
+  moduleItems: moduleItemSchema, flashcards: flashcardSchema, syncLogs: syncLogSchema,
 };
 function validateCollection(name: string, arr: unknown[]): { ok: { id: string }[]; rejected: number; reasons: string[] } {
   const ok: { id: string }[] = []; const reasons: string[] = []; const ids = new Set<string>();
@@ -536,9 +569,85 @@ function validateCollection(name: string, arr: unknown[]): { ok: { id: string }[
   return { ok, rejected, reasons };
 }
 
+// ---- Automatic Muse <-> app sync (همگام‌ساز خودکار, data model v6) ----
+// The user's own Muse agent is the bridge: Space code cannot read Muse
+// Goals/Feed/Ideas directly, so a scheduled agent run reads those sections,
+// translates to Persian, and calls applySync. See docs/SYNC.md.
+function contentHash(value: unknown): string {
+  const text = JSON.stringify(value);
+  let h1 = 0x811c9dc5, h2 = 0x01000193;
+  for (let i = 0; i < text.length; i++) {
+    const c = text.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 0x01000193) >>> 0;
+    h2 = Math.imul(h2 ^ (c + i), 0x85ebca6b) >>> 0;
+  }
+  return `${h1.toString(16).padStart(8, "0")}${h2.toString(16).padStart(8, "0")}`;
+}
+type SyncIdentity = { syncSource: string | null; syncSourceId: string | null };
+const syncKeyOf = (r: SyncIdentity) => (r.syncSource && r.syncSourceId ? `${r.syncSource}:${r.syncSourceId}` : null);
+async function tombstoneSync(ctx: Ctx, rec: SyncIdentity | undefined) {
+  const key = rec ? syncKeyOf(rec) : null;
+  if (!key) return;
+  const s = await getSettings(ctx);
+  if (!s.deletedSyncKeys.includes(key)) { s.deletedSyncKeys.push(key); await saveSettings(ctx, s); }
+}
+const pickSync = (r: { syncSource: "muse-goals" | "muse-feed" | "muse-ideas" | null; syncSourceId: string | null; syncSourceUpdatedAt: number | null; syncedAt: number | null; syncHash: string | null }) => ({
+  syncSource: r.syncSource, syncSourceId: r.syncSourceId,
+  syncSourceUpdatedAt: r.syncSourceUpdatedAt, syncedAt: r.syncedAt, syncHash: r.syncHash,
+});
+
+// Stepwise data-model migration. Runs once per version step, always after an
+// automatic backup, and only stamps new fields — user content is untouched.
+async function migrateDataModel(ctx: Ctx): Promise<Settings> {
+  const s = await getSettings(ctx);
+  if (s.schemaVersion >= DATA_VERSION) return s;
+  await snapshotBackup(ctx);
+  if (s.schemaVersion < 6) {
+    // v5 -> v6: sync identity fields on cards/ideas/goals/nodes.
+    const stamp = async <T extends object>(collection: Collection, schema: z.ZodType<T>) => {
+      for (const raw of await loadDocs<Record<string, unknown>>(ctx, collection)) {
+        if ("syncSource" in raw) continue;
+        const parsed = schema.safeParse(raw);
+        if (parsed.success) await putDoc(ctx, collection, String(raw.id), parsed.data);
+      }
+    };
+    await stamp("cards", cardSchema);
+    await stamp("ideas", ideaSchema);
+    await stamp("goals", goalSchema);
+    await stamp("nodes", nodeSchema);
+  }
+  s.schemaVersion = DATA_VERSION;
+  await saveSettings(ctx, s);
+  return s;
+}
+
+async function syncStatus(ctx: Ctx) {
+  const logs = (await loadDocs<SyncLog>(ctx, "syncLogs"))
+    .map((l) => { const r = syncLogSchema.safeParse(l); return r.success ? r.data : null; })
+    .filter((l): l is SyncLog => !!l)
+    .sort((a, b) => b.syncedAt - a.syncedAt);
+  const countSynced = async (collection: Collection) =>
+    (await loadDocs<SyncIdentity>(ctx, collection)).filter((r) => r.syncSource && r.syncSourceId).length;
+  const [goals, cards, ideas, nodes] = await Promise.all([
+    countSynced("goals"), countSynced("cards"), countSynced("ideas"), countSynced("nodes"),
+  ]);
+  const last = logs[0] ?? null;
+  return {
+    status: {
+      lastRunAt: last?.syncedAt ?? null,
+      lastRunId: last?.runId ?? null,
+      lastError: last?.error ?? null,
+      lastNotes: last?.notes ?? "",
+      lastCounts: last?.counts ?? {},
+      totals: { goals, cards, ideas, nodes },
+    },
+    logs: logs.slice(0, 20),
+  };
+}
+
 export const Actions = {
   getState: defineAction({
-    description: "Returns the full app state: settings, cards, ideas, goals, builds, tree nodes, events and learnings.",
+    description: "Returns the full app state: settings, cards, ideas, goals, builds, tree nodes, events, learnings and Muse sync status/log.",
     request: z.object({}),
     response: z.object({
       appVersion: z.string(), dataVersion: z.number(),
@@ -549,9 +658,17 @@ export const Actions = {
       learnings: z.array(learningSchema), notes: z.array(noteSchema),
       moduleItems: z.array(moduleItemSchema), flashcards: z.array(flashcardSchema),
       backups: z.array(z.object({ id: z.string(), createdAt: z.number(), counts: z.record(z.string(), z.number()) })),
+      sync: z.object({
+        lastRunAt: z.number().nullable(), lastRunId: z.string().nullable(),
+        lastError: z.string().nullable(), lastNotes: z.string(),
+        lastCounts: z.record(z.string(), z.number()),
+        totals: z.object({ goals: z.number(), cards: z.number(), ideas: z.number(), nodes: z.number() }),
+      }),
+      syncLogs: z.array(syncLogSchema),
     }),
     async handler(ctx) {
-      const settings = await ensureSeed(ctx);
+      await ensureSeed(ctx);
+      const settings = await migrateDataModel(ctx);
       await migrateLabels(ctx);
       const valid = <T,>(schema: z.ZodType<T>, items: unknown[]): T[] =>
         items.flatMap((item) => { const r = schema.safeParse(item); return r.success ? [r.data] : []; });
@@ -576,7 +693,8 @@ export const Actions = {
       moduleItems.sort((a, b) => b.updatedAt - a.updatedAt);
       flashcards.sort((a, b) => a.dueAt - b.dueAt);
       const backups = (await loadBackupRows(ctx)).map(backupMeta);
-      return { appVersion: APP_VERSION, dataVersion: DATA_VERSION, settings, cards, ideas, goals, builds, nodes, events, learnings, notes, moduleItems, flashcards, backups };
+      const sync = await syncStatus(ctx);
+      return { appVersion: APP_VERSION, dataVersion: DATA_VERSION, settings, cards, ideas, goals, builds, nodes, events, learnings, notes, moduleItems, flashcards, backups, sync: sync.status, syncLogs: sync.logs };
     },
   }),
 
@@ -586,7 +704,7 @@ export const Actions = {
     response: okResponse,
     async handler(ctx, args) {
       const prev = await getSettings(ctx);
-      const next = { ...args.settings, seeded: prev.seeded, deletedSeedKeys: prev.deletedSeedKeys, lastDailyDate: prev.lastDailyDate };
+      const next = { ...args.settings, seeded: prev.seeded, deletedSeedKeys: prev.deletedSeedKeys, deletedSyncKeys: prev.deletedSyncKeys, lastDailyDate: prev.lastDailyDate, schemaVersion: prev.schemaVersion };
       await saveSettings(ctx, next);
       ctx.invalidateQueries();
       return { ok: true };
@@ -626,6 +744,7 @@ export const Actions = {
         if (!s.deletedSeedKeys.includes(card.seedKey)) s.deletedSeedKeys.push(card.seedKey);
         await saveSettings(ctx, s);
       }
+      await tombstoneSync(ctx, card);
       await deleteDoc(ctx, args.id);
       ctx.invalidateQueries();
       return { ok: true };
@@ -710,11 +829,12 @@ export const Actions = {
   }),
 
   saveIdea: defineAction({
-    description: "Creates or edits an idea.",
+    description: "Creates or edits an idea; a synced idea keeps its Muse sync identity.",
     request: z.object({ idea: ideaSchema }),
     response: okResponse,
     async handler(ctx, args) {
-      await putDoc(ctx, "ideas", args.idea.id, args.idea);
+      const prev = (await loadDocs<Idea>(ctx, "ideas")).find((i) => i.id === args.idea.id);
+      await putDoc(ctx, "ideas", args.idea.id, prev?.syncSourceId ? { ...args.idea, ...pickSync(prev) } : args.idea);
       ctx.invalidateQueries();
       return { ok: true };
     },
@@ -731,6 +851,7 @@ export const Actions = {
         if (!s.deletedSeedKeys.includes(idea.seedKey)) s.deletedSeedKeys.push(idea.seedKey);
         await saveSettings(ctx, s);
       }
+      await tombstoneSync(ctx, idea);
       await deleteDoc(ctx, args.id);
       ctx.invalidateQueries();
       return { ok: true };
@@ -760,7 +881,7 @@ export const Actions = {
         for (const g of r.ideas.slice(0, 3)) {
           if (seen.has(normKey(g.title))) continue;
           const idea: Idea & { steps?: string[] } = {
-            id: uid(), title: g.title.slice(0, 160), desc: g.desc.slice(0, 600), topic: g.topic.slice(0, 60),
+            ...NO_SYNC, id: uid(), title: g.title.slice(0, 160), desc: g.desc.slice(0, 600), topic: g.topic.slice(0, 60),
             timeEst: g.timeEst.slice(0, 60), difficulty: g.difficulty.slice(0, 30),
             firstStep: g.firstStep.slice(0, 300), status: "new", rejectReason: "",
             createdAt: now() - added, seedKey: null, convertedGoalId: null,
@@ -787,7 +908,7 @@ export const Actions = {
       if (idea.convertedGoalId) return { ok: true, goalId: idea.convertedGoalId, already: true };
       const stepTitles = idea.suggestedSteps?.length ? idea.suggestedSteps : [idea.firstStep, "قدم بعدی را مشخص کن", "پیشرفت را در یادداشت ثبت کن"];
       const goal: Goal = {
-        id: uid(), title: idea.title, desc: idea.desc, category: "پروژه‌ی شخصی",
+        ...NO_SYNC, currentState: "", updatedAt: 0, id: uid(), title: idea.title, desc: idea.desc, category: "پروژه‌ی شخصی",
         targetJalali: null, targetIso: null, status: "active", createdAt: now(),
         steps: stepTitles.filter(Boolean).map((t) => ({ id: uid(), title: t, done: false })),
         notes: [], seedKey: null,
@@ -808,7 +929,11 @@ export const Actions = {
     response: okResponse,
     async handler(ctx, args) {
       const prev = (await loadDocs<Goal>(ctx, "goals")).find((g) => g.id === args.goal.id);
-      await putDoc(ctx, "goals", args.goal.id, args.goal);
+      const goal: Goal = {
+        ...args.goal, updatedAt: now(),
+        ...(prev?.syncSourceId ? { ...pickSync(prev), currentState: args.goal.currentState || prev.currentState } : {}),
+      };
+      await putDoc(ctx, "goals", goal.id, goal);
       if (prev) {
         for (const step of args.goal.steps) {
           const before = prev.steps.find((s) => s.id === step.id);
@@ -838,6 +963,7 @@ export const Actions = {
         if (!s.deletedSeedKeys.includes(goal.seedKey)) s.deletedSeedKeys.push(goal.seedKey);
         await saveSettings(ctx, s);
       }
+      await tombstoneSync(ctx, goal);
       await deleteDoc(ctx, args.id);
       ctx.invalidateQueries();
       return { ok: true };
@@ -932,8 +1058,9 @@ export const Actions = {
     request: z.object({ node: nodeSchema }),
     response: okResponse,
     async handler(ctx, args) {
-      const isNew = !(await loadDocs<TreeNode>(ctx, "nodes")).some((n) => n.id === args.node.id);
-      await putDoc(ctx, "nodes", args.node.id, { ...args.node, lastActivityAt: now() });
+      const prevNode = (await loadDocs<TreeNode>(ctx, "nodes")).find((n) => n.id === args.node.id);
+      const isNew = !prevNode;
+      await putDoc(ctx, "nodes", args.node.id, { ...args.node, ...(prevNode?.syncSourceId ? pickSync(prevNode) : {}), lastActivityAt: now() });
       if (isNew) {
         await recordActivity(ctx, { dedupeKey: `manual-node:${args.node.id}`, type: "manual-record", label: `ثبت دستی: «${args.node.label}»`, branch: args.node.branch });
       }
@@ -955,6 +1082,7 @@ export const Actions = {
           await putDoc(ctx, "nodes", child.id, child);
         }
       }
+      await tombstoneSync(ctx, node);
       await deleteDoc(ctx, args.id);
       ctx.invalidateQueries();
       return { ok: true };
@@ -1022,7 +1150,7 @@ export const Actions = {
       if (note.convertedIdeaId) return { ok: true, ideaId: note.convertedIdeaId, already: true };
       const title = note.title || note.text.split("\n")[0]?.slice(0, 120) || "یادداشت سریع";
       const idea: Idea = {
-        id: uid(), title, desc: note.text, topic: note.tag || "یادداشت سریع",
+        ...NO_SYNC, id: uid(), title, desc: note.text, topic: note.tag || "یادداشت سریع",
         timeEst: "", difficulty: "متوسط", firstStep: "", status: "saved",
         rejectReason: "", createdAt: now(), seedKey: null, convertedGoalId: null,
       };
@@ -1044,7 +1172,7 @@ export const Actions = {
       if (note.convertedGoalId) return { ok: true, goalId: note.convertedGoalId, already: true };
       const title = note.title || note.text.split("\n")[0]?.slice(0, 120) || "یادداشت سریع";
       const goal: Goal = {
-        id: uid(), title, desc: note.text, category: "پروژه‌ی شخصی",
+        ...NO_SYNC, currentState: "", updatedAt: 0, id: uid(), title, desc: note.text, category: "پروژه‌ی شخصی",
         targetJalali: null, targetIso: null, status: "active", createdAt: now(),
         steps: [{ id: uid(), title: "اولین قدم کوچک را مشخص و انجام بده", done: false }],
         notes: [], seedKey: null,
@@ -1093,8 +1221,316 @@ export const Actions = {
     },
   }),
 
+  applySync: defineAction({
+    description: "Automatic Muse sync bridge: bulk-upserts Persian goals (from Muse Goals), cards (from Muse Feed), ideas (from Muse Ideas) and growth leaves sent by the user's own agent. Idempotent by (source, sourceId) + content hash, preserves user reactions/checked steps/notes, never deletes, and records a sync log. See docs/SYNC.md for the payload contract.",
+    request: z.object({
+      runId: z.string().trim().min(1).max(120),
+      syncedAt: z.number().int().positive().optional(),
+      goals: z.array(z.object({
+        sourceId: z.string().trim().min(1).max(200),
+        sourceUpdatedAt: z.number().int().positive().nullable().optional(),
+        title: z.string().trim().min(1).max(300),
+        description: z.string().max(4000).optional(),
+        desc: z.string().max(4000).optional(),
+        currentState: z.string().max(2000).optional(),
+        category: z.string().max(120).optional(),
+        status: z.enum(["active", "archived", "done"]).optional(),
+        targetIso: z.string().max(40).nullable().optional(),
+        targetJalali: z.string().max(40).nullable().optional(),
+        steps: z.array(z.object({
+          sourceId: z.string().max(200).optional(),
+          title: z.string().trim().min(1).max(400),
+          done: z.boolean().optional(),
+        })).max(100).optional(),
+        progressNotes: z.array(z.object({
+          sourceId: z.string().max(200).optional(),
+          text: z.string().trim().min(1).max(2000),
+          createdAt: z.number().int().positive().optional(),
+        })).max(100).optional(),
+      })).max(200).default([]),
+      cards: z.array(z.object({
+        sourceId: z.string().trim().min(1).max(200),
+        sourceUpdatedAt: z.number().int().positive().nullable().optional(),
+        title: z.string().trim().min(1).max(300),
+        body: z.string().trim().min(1).max(6000),
+        category: z.string().max(120).optional(),
+        topic: z.string().max(120).optional(),
+        kind: z.enum(["خبر", "نکته", "پیشنهاد"]).optional(),
+        sourceName: z.string().max(200).nullable().optional(),
+        sourceUrl: z.string().max(2000).nullable().optional(),
+        publishedAt: z.string().max(60).nullable().optional(),
+      })).max(200).default([]),
+      ideas: z.array(z.object({
+        sourceId: z.string().trim().min(1).max(200),
+        sourceUpdatedAt: z.number().int().positive().nullable().optional(),
+        title: z.string().trim().min(1).max(300),
+        summary: z.string().max(4000).optional(),
+        desc: z.string().max(4000).optional(),
+        category: z.string().max(120).optional(),
+        topic: z.string().max(120).optional(),
+        firstStep: z.string().max(1000).optional(),
+        timeEst: z.string().max(120).optional(),
+        difficulty: z.string().max(60).optional(),
+      })).max(200).default([]),
+      nodes: z.array(z.object({
+        sourceId: z.string().trim().min(1).max(200),
+        sourceUpdatedAt: z.number().int().positive().nullable().optional(),
+        label: z.string().trim().min(1).max(300),
+        branch: z.string().max(120).optional(),
+        desc: z.string().max(2000).optional(),
+        goalSourceId: z.string().max(200).optional(),
+      })).max(200).default([]),
+      log: z.object({
+        notes: z.string().max(2000).optional(),
+        error: z.string().max(1000).nullable().optional(),
+      }).optional(),
+    }),
+    response: z.object({
+      ok: z.boolean(), runId: z.string(), lastSyncedAt: z.number(),
+      created: z.object({ goals: z.number(), cards: z.number(), ideas: z.number(), nodes: z.number(), total: z.number() }),
+      updated: z.object({ goals: z.number(), cards: z.number(), ideas: z.number(), nodes: z.number(), total: z.number() }),
+      skipped: z.object({ goals: z.number(), cards: z.number(), ideas: z.number(), nodes: z.number(), total: z.number() }),
+      conflicts: z.number(),
+    }),
+    async handler(ctx, args) {
+      await ensureSeed(ctx);
+      const settings = await migrateDataModel(ctx);
+      const syncedAt = args.syncedAt ?? now();
+      const tombstones = new Set(settings.deletedSyncKeys);
+      const created = { goals: 0, cards: 0, ideas: 0, nodes: 0 };
+      const updated = { goals: 0, cards: 0, ideas: 0, nodes: 0 };
+      const skipped = { goals: 0, cards: 0, ideas: 0, nodes: 0 };
+      let conflicts = 0;
+      const validUrl = (u: string | null | undefined) => {
+        if (!u) return null;
+        try { const x = new URL(u); return x.protocol === "http:" || x.protocol === "https:" ? u : null; }
+        catch { return null; }
+      };
+
+      // ---- Goals (Muse Goals is the source of truth for synced goals) ----
+      const goals = await loadDocs<Goal>(ctx, "goals");
+      for (const g of args.goals) {
+        const key = `muse-goals:${g.sourceId}`;
+        if (tombstones.has(key)) { skipped.goals++; continue; }
+        const content = {
+          title: g.title, desc: g.description ?? g.desc ?? "", currentState: g.currentState ?? "",
+          category: g.category ?? "هدف‌های Muse", status: g.status ?? "active",
+          targetIso: g.targetIso ?? null, targetJalali: g.targetJalali ?? null,
+          steps: (g.steps ?? []).map((st) => ({ sourceId: st.sourceId ?? null, title: st.title, done: !!st.done })),
+          progressNotes: (g.progressNotes ?? []).map((n) => ({ sourceId: n.sourceId ?? null, text: n.text, createdAt: n.createdAt ?? null })),
+        };
+        const hash = contentHash(content);
+        const existing = goals.find((x) => x.syncSource === "muse-goals" && x.syncSourceId === g.sourceId);
+        if (existing && existing.syncHash === hash) { skipped.goals++; continue; }
+        const mergeSteps = (prev: Goal["steps"]) => {
+          const used = new Set<string>();
+          const merged = content.steps.map((st) => {
+            const detId = `sync-step-${contentHash(`${g.sourceId}:${st.sourceId ?? normKey(st.title)}`)}`;
+            const match = prev.find((x) => !used.has(x.id) && (x.id === detId || normKey(x.title) === normKey(st.title)));
+            if (match) used.add(match.id);
+            // A step checked in the app is never unchecked by sync.
+            return { id: match?.id ?? detId, title: st.title, done: (match?.done ?? false) || st.done };
+          });
+          // Steps the user added in-app (or Muse removed) are kept: sync never deletes.
+          return [...merged, ...prev.filter((x) => !used.has(x.id))];
+        };
+        const mergeNotes = (prev: Goal["notes"]) => {
+          const out = [...prev];
+          for (const n of content.progressNotes) {
+            const id = `sync-note-${contentHash(`${g.sourceId}:${n.sourceId ?? `${n.text}|${n.createdAt ?? ""}`}`)}`;
+            if (!out.some((x) => x.id === id)) out.push({ id, text: n.text, createdAt: n.createdAt ?? syncedAt });
+          }
+          return out;
+        };
+        if (!existing) {
+          const goal: Goal = {
+            syncSource: "muse-goals", syncSourceId: g.sourceId,
+            syncSourceUpdatedAt: g.sourceUpdatedAt ?? null, syncedAt, syncHash: hash,
+            currentState: content.currentState, updatedAt: g.sourceUpdatedAt ?? syncedAt,
+            id: uid(), title: content.title, desc: content.desc, category: content.category,
+            targetJalali: content.targetJalali, targetIso: content.targetIso,
+            status: content.status, createdAt: syncedAt,
+            steps: mergeSteps([]), notes: mergeNotes([]), seedKey: null,
+          };
+          await putDoc(ctx, "goals", goal.id, goal);
+          goals.push(goal);
+          created.goals++;
+        } else if (existing.updatedAt > (g.sourceUpdatedAt ?? 0)) {
+          // Newer explicit user edit wins: keep app content, still merge
+          // checked steps and progress notes, and report the conflict.
+          conflicts++;
+          skipped.goals++;
+          const merged: Goal = { ...existing, steps: mergeSteps(existing.steps), notes: mergeNotes(existing.notes) };
+          if (JSON.stringify(merged.steps) !== JSON.stringify(existing.steps) || merged.notes.length !== existing.notes.length) {
+            await putDoc(ctx, "goals", merged.id, merged);
+            Object.assign(existing, merged);
+          }
+        } else {
+          const goal: Goal = {
+            ...existing,
+            title: content.title, desc: content.desc, currentState: content.currentState,
+            category: content.category, status: content.status,
+            targetIso: content.targetIso, targetJalali: content.targetJalali,
+            steps: mergeSteps(existing.steps), notes: mergeNotes(existing.notes),
+            syncSourceUpdatedAt: g.sourceUpdatedAt ?? existing.syncSourceUpdatedAt,
+            syncedAt, syncHash: hash,
+          };
+          await putDoc(ctx, "goals", goal.id, goal);
+          Object.assign(existing, goal);
+          updated.goals++;
+        }
+      }
+
+      // ---- Cards (Muse Feed, one-way; Persian text supplied by the agent) ----
+      const cards = await loadDocs<Card>(ctx, "cards");
+      for (const c of args.cards) {
+        const key = `muse-feed:${c.sourceId}`;
+        if (tombstones.has(key)) { skipped.cards++; continue; }
+        const sourceUrl = validUrl(c.sourceUrl);
+        const sourceName = c.sourceName?.trim() ? c.sourceName.trim() : null;
+        const publishedAt = c.publishedAt?.trim() ? c.publishedAt.trim() : null;
+        // A Feed post is only labelled «خبر» with a real source, link and date.
+        const kind = c.kind === "خبر" && !(sourceUrl && sourceName && publishedAt) ? "پیشنهاد" : (c.kind ?? "پیشنهاد");
+        const content = {
+          title: c.title, body: c.body, topic: c.category ?? c.topic ?? "از Muse",
+          kind, sourceName, sourceUrl, publishedAt,
+        };
+        const hash = contentHash(content);
+        const existing = cards.find((x) => x.syncSource === "muse-feed" && x.syncSourceId === c.sourceId);
+        if (existing && existing.syncHash === hash) { skipped.cards++; continue; }
+        if (!existing) {
+          const card: Card = {
+            syncSource: "muse-feed", syncSourceId: c.sourceId,
+            syncSourceUpdatedAt: c.sourceUpdatedAt ?? null, syncedAt, syncHash: hash,
+            id: uid(), ...content, createdAt: syncedAt,
+            liked: false, saved: false, hidden: false,
+            why: "از Feed Muse به فارسی همگام شده است.",
+            dedupeKey: `sync:muse-feed:${c.sourceId}`, seedKey: null,
+          };
+          await putDoc(ctx, "cards", card.id, card);
+          cards.push(card);
+          created.cards++;
+        } else {
+          // User reactions (liked/saved/hidden) and createdAt are preserved.
+          const card: Card = {
+            ...existing, ...content,
+            syncSourceUpdatedAt: c.sourceUpdatedAt ?? existing.syncSourceUpdatedAt,
+            syncedAt, syncHash: hash,
+          };
+          await putDoc(ctx, "cards", card.id, card);
+          Object.assign(existing, card);
+          updated.cards++;
+        }
+      }
+
+      // ---- Ideas (Muse Ideas, one-way read) ----
+      const ideas = await loadDocs<Idea>(ctx, "ideas");
+      for (const i of args.ideas) {
+        const key = `muse-ideas:${i.sourceId}`;
+        if (tombstones.has(key)) { skipped.ideas++; continue; }
+        const content = {
+          title: i.title, desc: i.summary ?? i.desc ?? "",
+          topic: i.category ?? i.topic ?? "از Muse",
+          firstStep: i.firstStep ?? "", timeEst: i.timeEst ?? "", difficulty: i.difficulty ?? "متوسط",
+        };
+        const hash = contentHash(content);
+        const existing = ideas.find((x) => x.syncSource === "muse-ideas" && x.syncSourceId === i.sourceId);
+        if (existing && existing.syncHash === hash) { skipped.ideas++; continue; }
+        if (!existing) {
+          const idea: Idea = {
+            syncSource: "muse-ideas", syncSourceId: i.sourceId,
+            syncSourceUpdatedAt: i.sourceUpdatedAt ?? null, syncedAt, syncHash: hash,
+            id: uid(), ...content, status: "new", rejectReason: "",
+            createdAt: syncedAt, seedKey: null, convertedGoalId: null,
+          };
+          await putDoc(ctx, "ideas", idea.id, idea);
+          ideas.push(idea);
+          created.ideas++;
+        } else {
+          // User status/rejection/conversion are preserved.
+          const idea: Idea = {
+            ...existing, ...content,
+            syncSourceUpdatedAt: i.sourceUpdatedAt ?? existing.syncSourceUpdatedAt,
+            syncedAt, syncHash: hash,
+          };
+          await putDoc(ctx, "ideas", idea.id, idea);
+          Object.assign(existing, idea);
+          updated.ideas++;
+        }
+      }
+
+      // ---- Growth leaves (real synced-goal progress only, no fake counts) ----
+      const nodes = await loadDocs<TreeNode>(ctx, "nodes");
+      for (const n of args.nodes) {
+        const key = `muse-goals:node:${n.sourceId}`;
+        if (tombstones.has(key) || tombstones.has(`muse-goals:${n.sourceId}`)) { skipped.nodes++; continue; }
+        const branch = n.branch?.trim() ? n.branch.trim() : "هدف‌ها و دستاوردها";
+        const linkedGoal = n.goalSourceId
+          ? goals.find((x) => x.syncSource === "muse-goals" && x.syncSourceId === n.goalSourceId)
+          : undefined;
+        const content = { label: n.label, branch, desc: n.desc ?? "", goalSourceId: n.goalSourceId ?? null };
+        const hash = contentHash(content);
+        const existing = nodes.find((x) => x.syncSource === "muse-goals" && x.syncSourceId === `node:${n.sourceId}`);
+        if (existing && existing.syncHash === hash) { skipped.nodes++; continue; }
+        const parent = nodes.find((x) => x.kind === "branch" && x.branch === branch);
+        if (!existing) {
+          const node: TreeNode = {
+            syncSource: "muse-goals", syncSourceId: `node:${n.sourceId}`,
+            syncSourceUpdatedAt: n.sourceUpdatedAt ?? null, syncedAt, syncHash: hash,
+            id: uid(), parentId: parent?.id ?? null, branch,
+            label: content.label, kind: "leaf", desc: content.desc,
+            source: "همگام‌سازی Muse", note: "", usageCount: 1,
+            refType: linkedGoal ? "goal" : null, refId: linkedGoal?.id ?? null,
+            dedupeKey: `sync:node:${n.sourceId}`, tag: "از Muse",
+            createdAt: syncedAt, lastActivityAt: n.sourceUpdatedAt ?? syncedAt,
+          };
+          await putDoc(ctx, "nodes", node.id, node);
+          nodes.push(node);
+          created.nodes++;
+        } else {
+          const node: TreeNode = {
+            ...existing, label: content.label, branch, desc: content.desc,
+            parentId: parent?.id ?? existing.parentId,
+            refType: linkedGoal ? "goal" : existing.refType,
+            refId: linkedGoal?.id ?? existing.refId,
+            syncSourceUpdatedAt: n.sourceUpdatedAt ?? existing.syncSourceUpdatedAt,
+            syncedAt, syncHash: hash,
+            lastActivityAt: Math.max(existing.lastActivityAt, n.sourceUpdatedAt ?? syncedAt),
+          };
+          await putDoc(ctx, "nodes", node.id, node);
+          Object.assign(existing, node);
+          updated.nodes++;
+        }
+      }
+
+      const withTotal = (c: typeof created) => ({ ...c, total: c.goals + c.cards + c.ideas + c.nodes });
+      const counts: Record<string, number> = {};
+      for (const [name, c] of [["created", created], ["updated", updated], ["skipped", skipped]] as const) {
+        for (const section of ["goals", "cards", "ideas", "nodes"] as const) counts[`${name}.${section}`] = c[section];
+        counts[`${name}.total`] = withTotal(c).total;
+      }
+      counts.conflicts = conflicts;
+      const log: SyncLog = {
+        id: `sync-log-${contentHash(args.runId)}`, runId: args.runId, syncedAt,
+        counts, notes: args.log?.notes ?? "", error: args.log?.error ?? null, createdAt: now(),
+      };
+      await putDoc(ctx, "syncLogs", log.id, log);
+      await recordActivity(ctx, {
+        dedupeKey: `sync-run:${args.runId}`, type: "sync",
+        label: log.error ? "همگام‌سازی با Muse با خطا تمام شد" : "همگام‌سازی با Muse انجام شد",
+        branch: "استفاده از دستیار",
+      });
+      ctx.invalidateQueries();
+      return {
+        ok: !log.error, runId: args.runId, lastSyncedAt: syncedAt,
+        created: withTotal(created), updated: withTotal(updated), skipped: withTotal(skipped),
+        conflicts,
+      };
+    },
+  }),
+
   exportData: defineAction({
-    description: "Exports all app data as versioned JSON (no secrets or tokens).",
+    description: "Exports all app data as versioned JSON, including Muse sync identity fields and sync log (no secrets or tokens).",
     request: z.object({}),
     response: z.object({ payloadJson: z.string() }),
     async handler(ctx) {
@@ -1137,9 +1573,12 @@ export const Actions = {
       }
       let imported = 0; let skippedExisting = 0;
       for (const c of COLLECTIONS) {
-        const existingIds = new Set((await loadDocs<{ id: string }>(ctx, c)).map((x) => x.id));
+        const existing = await loadDocs<{ id: string } & SyncIdentity>(ctx, c);
+        const existingIds = new Set(existing.map((x) => x.id));
+        const existingSyncKeys = new Set(existing.map(syncKeyOf).filter(Boolean));
         for (const item of validated[c] ?? []) {
-          if (args.mode === "merge" && existingIds.has(item.id)) { skippedExisting++; continue; }
+          const itemSyncKey = syncKeyOf(item as { id: string } & SyncIdentity);
+          if (args.mode === "merge" && (existingIds.has(item.id) || (itemSyncKey && existingSyncKeys.has(itemSyncKey)))) { skippedExisting++; continue; }
           await putDoc(ctx, c, item.id, item);
           imported++;
         }
@@ -1196,12 +1635,12 @@ export const Actions = {
       for (const c of [...COLLECTIONS, "backups"] as Collection[]) {
         for (const item of await loadDocs<{ id: string }>(ctx, c)) await deleteDoc(ctx, item.id);
       }
-      const fresh = settingsSchema.parse({ seeded: true, onboarded: false });
+      const fresh = settingsSchema.parse({ seeded: true, onboarded: false, schemaVersion: DATA_VERSION });
       await saveSettings(ctx, fresh);
       const t = now();
       for (const [i, b] of BRANCHES.entries()) {
         const node: TreeNode = {
-          id: `branch-${i}`, parentId: null, branch: b, label: b, kind: "branch",
+          ...NO_SYNC, id: `branch-${i}`, parentId: null, branch: b, label: b, kind: "branch",
           desc: "", source: "ساختار آغازین", note: "", usageCount: 0,
           refType: null, refId: null, dedupeKey: `branch:${b}`, tag: null,
           createdAt: t, lastActivityAt: t,

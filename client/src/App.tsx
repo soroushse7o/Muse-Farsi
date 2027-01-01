@@ -668,6 +668,68 @@ function TodayCard({ ctx }: { ctx: Ctx }) {
   );
 }
 
+function SyncBadge({ source }: { source: string | null }) {
+  if (!source) return null;
+  const label = source === "muse-goals" ? "از Muse · هدف‌ها" : source === "muse-feed" ? "از Muse · Feed" : "از Muse · ایده‌ها";
+  return (
+    <span className="text-xs font-bold rounded-full px-2.5 py-1 inline-flex items-center gap-1"
+      style={{ background: "var(--accent)", color: "var(--on-accent)" }}>
+      <RefreshCw size={12} /> {label}
+    </span>
+  );
+}
+
+const SYNC_REQUEST_PROMPT = `لطفاً همگام‌سازی خودکار «Muse فارسی» را همین حالا برایم اجرا کن:
+۱. هدف‌های واقعی‌ام در بخش Goals Muse را بخوان و عنوان، توضیح، وضعیت فعلی، قدم‌ها و یادداشت‌های پیشرفت هر هدف را به فارسی ترجمه کن.
+۲. پست‌های تازه‌ی Feed را بخوان و خلاصه‌ی فارسی هر کدام را با نام منبع، پیوند و تاریخ (اگر هست) آماده کن؛ چیزی را بدون منبع «خبر» ننام.
+۳. ایده‌های بخش Ideas را بخوان و عنوان، خلاصه، دسته و اولین قدم هر کدام را به فارسی آماده کن.
+۴. برای هر هدف همگام‌شده یک برگ رشد زیر شاخه‌ی «هدف‌ها و دستاوردها» در نظر بگیر، فقط بر اساس پیشرفت واقعی.
+۵. همه را با اکشن applySync همین اپ و یک runId یکتا ثبت کن تا تکراری ساخته نشود؛ واکنش‌ها، قدم‌های تیک‌خورده و یادداشت‌های داخل اپ را حفظ کن و هیچ‌چیز را حذف نکن.
+۶. در پایان گزارش بده چند مورد ساخته، به‌روز یا رد شد و اگر خطایی بود صادقانه بگو.`;
+
+function SyncPanel({ ctx }: { ctx: Ctx }) {
+  const sync = ctx.data.sync;
+  const [copied, setCopied] = useState(false);
+  const copy = async () => {
+    const ok = await copyText(SYNC_REQUEST_PROMPT);
+    setCopied(ok);
+    ctx.setNotice(ok ? "متن درخواست همگام‌سازی کپی شد؛ در گفت‌وگو با Muse بچسبان و بفرست." : "کپی خودکار نشد؛ متن را دستی انتخاب و کپی کن.");
+  };
+  const last = sync.lastCounts;
+  return (
+    <div>
+      <p className="text-sm leading-7" style={{ color: "var(--dim)" }}>
+        همگام‌سازی خودکار توسط Muse انجام می‌شود: دستیار تو در زمان‌بندی روزانه، هدف‌های Goals، پست‌های Feed و ایده‌های Ideas را می‌خواند، به فارسی ترجمه می‌کند و در همین اپ ثبت می‌کند. خود برنامه به بخش‌های داخلی Muse دسترسی مستقیم ندارد و دکمه‌ی ساختگی همگام‌سازی ندارد.
+      </p>
+      {sync.lastRunAt ? (
+        <div className="mt-3 space-y-2 text-sm leading-7">
+          <p><span className="font-bold">آخرین همگام‌سازی:</span> {jalali(sync.lastRunAt)}</p>
+          <p style={{ color: "var(--dim)" }}>
+            در اپ: {num(sync.totals.goals)} هدف، {num(sync.totals.cards)} کارت، {num(sync.totals.ideas)} ایده و {num(sync.totals.nodes)} برگ رشد از Muse آمده است.
+            {last["created.total"] !== undefined && <> اجرای آخر: {num(last["created.total"] ?? 0)} ساخته، {num(last["updated.total"] ?? 0)} به‌روز و {num(last["skipped.total"] ?? 0)} بدون تغییر رد شد.</>}
+          </p>
+          {sync.lastNotes && <p className="rounded-xl px-3 py-2" style={{ background: "var(--surface2)" }}>{sync.lastNotes}</p>}
+          {sync.lastError && <p role="alert" className="rounded-xl px-3 py-2" style={{ background: "#fee2e2", color: "#7f1d1d" }}>خطای اجرای آخر: {sync.lastError}</p>}
+        </div>
+      ) : (
+        <p className="mt-3 text-sm leading-7 rounded-xl px-3 py-2" style={{ background: "var(--surface2)" }}>
+          هنوز همگام‌سازی‌ای انجام نشده است. وقتی اولین اجرای زمان‌بندی‌شده انجام شود، هدف‌ها، کارت‌ها و ایده‌های Muse با نشان «از Muse» اینجا و در بخش‌های خودشان دیده می‌شوند.
+        </p>
+      )}
+      <p className="text-xs leading-6 mt-3" style={{ color: "var(--dim)" }}>
+        واکنش‌ها، قدم‌های تیک‌خورده و یادداشت‌های داخل اپ هنگام همگام‌سازی حفظ می‌شوند و حذف هیچ‌وقت خودکار منتقل نمی‌شود؛ موردی را که در اپ حذف کنی، همگام‌سازی برنمی‌گرداند.
+      </p>
+      <div className="mt-3">
+        <Btn primary onClick={copy}><Copy size={17} /> {copied ? "کپی شد؛ درخواست همگام‌سازی دستی" : "کپی درخواست همگام‌سازی دستی"}</Btn>
+        <details className="mt-2">
+          <summary className="text-sm cursor-pointer py-1" style={{ color: "var(--dim)" }}>دیدن متن درخواست پیش از کپی</summary>
+          <pre className="whitespace-pre-wrap text-sm leading-7 rounded-2xl p-3 mt-1" style={{ background: "var(--surface2)", fontFamily: "inherit" }}>{SYNC_REQUEST_PROMPT}</pre>
+        </details>
+      </div>
+    </div>
+  );
+}
+
 function Feed({ ctx }: { ctx: Ctx }) {
   const [topic, setTopic] = useState("");
   const [search, setSearch] = useState("");
@@ -757,6 +819,7 @@ function Feed({ ctx }: { ctx: Ctx }) {
                 background: c.kind === "خبر" ? "#fef3c7" : c.kind === "نکته" ? "var(--surface2)" : "var(--accent2)",
                 color: c.kind === "خبر" ? "#92400e" : c.kind === "پیشنهاد" ? "var(--on-accent2)" : "var(--text)",
               }}>{c.kind}</span>
+              <SyncBadge source={c.syncSource} />
               <span className="text-xs" style={{ color: "var(--dim)" }}>{c.topic} · {jalaliShort(c.createdAt)}</span>
               {!c.sourceUrl && claimLike(c) && <span className="text-xs font-bold rounded-full px-2.5 py-1" style={{ background: "#fee2e2", color: "#991b1b" }}>ادعای خبری تأییدنشده</span>}
             </div>
@@ -984,7 +1047,7 @@ function Ideas({ ctx }: { ctx: Ctx }) {
     } catch (e) { ctx.setNotice(`ساخت ایده ناموفق بود: ${e instanceof Error ? e.message : ""}`); }
     finally { setGenerating(false); }
   };
-  const blank = (): Idea => ({ id: uid(), title: "", desc: "", topic: "", timeEst: "", difficulty: "متوسط", firstStep: "", status: "new", rejectReason: "", createdAt: Date.now(), seedKey: null, convertedGoalId: null });
+  const blank = (): Idea => ({ syncSource: null, syncSourceId: null, syncSourceUpdatedAt: null, syncedAt: null, syncHash: null, id: uid(), title: "", desc: "", topic: "", timeEst: "", difficulty: "متوسط", firstStep: "", status: "new", rejectReason: "", createdAt: Date.now(), seedKey: null, convertedGoalId: null });
 
   return (
     <div>
@@ -1004,7 +1067,8 @@ function Ideas({ ctx }: { ctx: Ctx }) {
       <div className="space-y-3">
         {ideas.map((i) => (
           <article key={i.id} className="rounded-3xl p-5" style={{ background: "var(--surface)", border: "1px solid var(--border)", opacity: i.status === "rejected" ? .65 : 1 }}>
-            <div className="flex gap-2 flex-wrap text-xs mb-2" style={{ color: "var(--dim)" }}>
+            <div className="flex gap-2 flex-wrap items-center text-xs mb-2" style={{ color: "var(--dim)" }}>
+              <SyncBadge source={i.syncSource} />
               <span>{i.topic}</span>{i.timeEst && <span>· زمان: {i.timeEst}</span>}{i.difficulty && <span>· سختی: {i.difficulty}</span>}
               {i.status === "saved" && <span className="font-bold" style={{ color: "var(--accent)" }}>ذخیره‌شده</span>}
               {i.status === "rejected" && <span>ردشده{i.rejectReason ? `: ${i.rejectReason}` : ""}</span>}
@@ -1124,6 +1188,8 @@ function Goals({ ctx }: { ctx: Ctx }) {
   const [stepDraft, setStepDraft] = useState<Record<string, string>>({});
   const goals = ctx.data.goals.filter((g) => filter === "همه" || (filter === "فعال" ? g.status === "active" : filter === "بایگانی" ? g.status === "archived" : g.status === "done"));
   const blank = (t?: (typeof GOAL_TEMPLATES)[number]): Goal => ({
+    syncSource: null, syncSourceId: null, syncSourceUpdatedAt: null, syncedAt: null, syncHash: null,
+    currentState: "", updatedAt: 0,
     id: uid(), title: t?.title ?? "", desc: "", category: t?.category ?? "پروژه‌ی شخصی",
     targetJalali: null, targetIso: null, status: "active", createdAt: Date.now(),
     steps: (t?.steps ?? []).map((title) => ({ id: uid(), title, done: false })), notes: [], seedKey: null,
@@ -1159,7 +1225,13 @@ function Goals({ ctx }: { ctx: Ctx }) {
                 </div>
                 <span className="font-extrabold" style={{ color: "var(--accent2)" }}>{num(pct)}٪</span>
               </div>
+              {g.syncSource && <div className="mt-2"><SyncBadge source={g.syncSource} /></div>}
               {g.desc && <p className="leading-7 text-[15px] mt-2">{g.desc}</p>}
+              {g.currentState && (
+                <p className="text-sm leading-7 mt-2 rounded-xl px-3 py-2" style={{ background: "var(--surface2)" }}>
+                  <span className="font-bold">وضعیت فعلی در Muse: </span>{g.currentState}
+                </p>
+              )}
               <div className="h-2.5 rounded-full mt-3 overflow-hidden" style={{ background: "var(--surface2)" }} role="progressbar" aria-valuenow={pct} aria-label={`پیشرفت ${g.title}`}>
                 <div className="h-full rounded-full transition-all" style={{ width: `${pct}%`, background: "linear-gradient(to left, var(--accent), var(--accent2))" }} />
               </div>
@@ -2139,6 +2211,11 @@ function Status({ ctx }: { ctx: Ctx }) {
         )}
       </section>
 
+      <section aria-label="وضعیت همگام‌سازی با Muse" className="rounded-3xl p-4 mb-4" style={{ background: "var(--surface)", border: "1px solid var(--border)" }}>
+        <h2 className="font-bold mb-2">همگام‌سازی با Muse</h2>
+        <SyncPanel ctx={ctx} />
+      </section>
+
       <details className="rounded-3xl p-4 mb-4" style={{ background: "var(--surface)", border: "1px solid var(--border)" }}>
         <summary className="font-bold cursor-pointer py-1">کنترل‌های نقشه، جست‌وجو و معیار رشد</summary>
         <div className="flex gap-2 flex-wrap mt-3">
@@ -2261,12 +2338,12 @@ function QuickAddNode({ ctx, parent, onClose }: { ctx: Ctx; parent: TreeNode | n
     if (!label) { setError(parent ? "نام برگ را بنویس." : "نام شاخه را بنویس."); return; }
     const node: TreeNode = parent
       ? {
-          id: uid(), parentId: parent.id, branch: parent.branch, label, kind: "leaf",
+          syncSource: null, syncSourceId: null, syncSourceUpdatedAt: null, syncedAt: null, syncHash: null, id: uid(), parentId: parent.id, branch: parent.branch, label, kind: "leaf",
           desc: "", source: "ثبت دستی", note: "", usageCount: 1, refType: null, refId: null,
           dedupeKey: null, tag: null, createdAt: Date.now(), lastActivityAt: Date.now(),
         }
       : {
-          id: uid(), parentId: null, branch: label, label, kind: "branch",
+          syncSource: null, syncSourceId: null, syncSourceUpdatedAt: null, syncedAt: null, syncHash: null, id: uid(), parentId: null, branch: label, label, kind: "branch",
           desc: "", source: "ثبت دستی", note: "", usageCount: 0, refType: null, refId: null,
           dedupeKey: `branch:${label}`, tag: null, createdAt: Date.now(), lastActivityAt: Date.now(),
         };
@@ -2299,6 +2376,7 @@ function NodeDetail({ ctx, node, onClose }: { ctx: Ctx; node: TreeNode; onClose:
   return (
     <Modal title={node.label} onClose={onClose}>
       <div className="text-sm space-y-1.5 mb-4" style={{ color: "var(--dim)" }}>
+        {node.syncSource && <p><SyncBadge source={node.syncSource} /></p>}
         <p>شاخه: {node.branch}{node.tag ? ` · ${node.tag}` : ""}</p>
         <p>ثبت: {jalali(node.createdAt)} · منبع: {node.source} · دفعات استفاده: {num(node.usageCount)}</p>
         {node.desc && <p style={{ color: "var(--text)" }}>{node.desc}</p>}
@@ -2352,7 +2430,7 @@ function NodeForm({ ctx, onClose }: { ctx: Ctx; onClose: () => void }) {
       if (parent) parentId = parent.id;
       else {
         const branchNode: TreeNode = {
-          id: uid(), parentId: null, branch: finalBranch, label: finalBranch, kind: "branch",
+          syncSource: null, syncSourceId: null, syncSourceUpdatedAt: null, syncedAt: null, syncHash: null, id: uid(), parentId: null, branch: finalBranch, label: finalBranch, kind: "branch",
           desc: "", source: "ثبت دستی", note: "", usageCount: 0, refType: null, refId: null,
           dedupeKey: `branch:${finalBranch}`, tag: null, createdAt: Date.now(), lastActivityAt: Date.now(),
         };
@@ -2361,7 +2439,7 @@ function NodeForm({ ctx, onClose }: { ctx: Ctx; onClose: () => void }) {
       }
     }
     const node: TreeNode = {
-      id: uid(), parentId, branch: finalBranch, label: label.trim(), kind,
+      syncSource: null, syncSourceId: null, syncSourceUpdatedAt: null, syncedAt: null, syncHash: null, id: uid(), parentId, branch: finalBranch, label: label.trim(), kind,
       desc, source: "ثبت دستی", note: "", usageCount: kind === "leaf" ? 1 : 0,
       refType: null, refId: null, dedupeKey: null, tag, createdAt: Date.now(), lastActivityAt: Date.now(),
     };
@@ -2421,7 +2499,7 @@ function SettingsView({ ctx }: { ctx: Ctx }) {
       }).length;
       setImportPreview({
         json: text,
-        counts: `نسخه‌ی اپ: ${String(parsed.appVersion ?? "نامشخص")} · نسخه‌ی داده: ${String(parsed.dataVersion)} · کارت‌ها: ${count("cards")} · یادداشت‌های سریع: ${count("notes")} · ایده‌ها: ${count("ideas")} · هدف‌ها: ${count("goals")} · پرامپت‌ها: ${count("builds")} · سابقه‌ی ابزارها: ${count("moduleItems")} · فلش‌کارت‌ها: ${count("flashcards")} · گره‌های نقشه‌ی رشد: ${count("nodes")} · رویدادها: ${count("events")} · آموخته‌ها: ${count("learnings")}${badLinks ? ` · هشدار: ${badLinks} کارت با پیوند نامعتبر یا خبر بدون منبع هنگام ورود رد می‌شود` : ""}`,
+        counts: `نسخه‌ی اپ: ${String(parsed.appVersion ?? "نامشخص")} · نسخه‌ی داده: ${String(parsed.dataVersion)} · کارت‌ها: ${count("cards")} · یادداشت‌های سریع: ${count("notes")} · ایده‌ها: ${count("ideas")} · هدف‌ها: ${count("goals")} · پرامپت‌ها: ${count("builds")} · سابقه‌ی ابزارها: ${count("moduleItems")} · فلش‌کارت‌ها: ${count("flashcards")} · گره‌های نقشه‌ی رشد: ${count("nodes")} · رویدادها: ${count("events")} · آموخته‌ها: ${count("learnings")} · سابقه‌ی همگام‌سازی: ${count("syncLogs")}${badLinks ? ` · هشدار: ${badLinks} کارت با پیوند نامعتبر یا خبر بدون منبع هنگام ورود رد می‌شود` : ""}`,
       });
     } catch { ctx.setNotice("این فایل داده معتبر نیست."); }
   };
@@ -2536,6 +2614,11 @@ function SettingsView({ ctx }: { ctx: Ctx }) {
           </select>
         </Field>
       </div>
+      </details>
+
+      <details open className="rounded-3xl p-5" style={{ background: "var(--surface)", border: "1px solid var(--border)" }}>
+        <summary className="font-bold cursor-pointer py-1">همگام‌سازی با Muse</summary>
+        <div className="mt-3"><SyncPanel ctx={ctx} /></div>
       </details>
 
       <details className="rounded-3xl p-5" style={{ background: "var(--surface)", border: "1px solid var(--border)" }}>
@@ -2679,6 +2762,7 @@ function Help({ ctx }: { ctx: Ctx }) {
     { title: "این اپ چیست؟", body: "«Muse فارسی» یک فضای شخصی فارسی و راست‌چین است: پست‌ها و اخبار، یادداشت سریع، ایده‌ها، هدف‌ها، بخش «شخصی‌سازی» و «ابزارها» برای آماده‌کردن پرامپت کامل ابزار و دستیار اختصاصی، و بخش «گزارش» با نقشه‌ی رشد صورت فلکی. همه‌چیز واقعاً ذخیره می‌شود و بعد از بستن و بازکردن اپ می‌ماند." },
     { title: "ابزارهای آماده و شخصی‌سازی؛ فقط مسیر دستی کپی", body: "«ابزارها» و «شخصی‌سازی» هر دو یک مسیر واحد و فقط دستی دارند: هدف، زمینه، ورودی‌ها، خروجی، محدودیت‌ها و سطح دسترسی را ساده وارد می‌کنی؛ پرامپت کامل، دقیق و شخصی‌سازی‌شده آماده‌ی کپی می‌شود، ویرایشت ذخیره می‌شود و همان متن ویرایش‌شده کپی می‌شود. هیچ ارسال مستقیمی در برنامه نیست و هیچ‌چیز خودکار برای دستیار فرستاده نمی‌شود؛ خودت گفت‌وگوی تازه‌ای با Muse باز می‌کنی، متن را می‌چسبانی و می‌فرستی تا مهارت، ابزار، نقش دستیار فرعی، زمان‌بندی یا اتصال با تأییدهای لازم ساخته شود. وضعیت‌ها فقط با تأیید تو جلو می‌روند: «پرامپت آماده»، «کپی‌شده»، «فرستاده‌شده/در انتظار ساخت» و «ساخته‌شده/ناموفق» با برچسب «تأیید دستی من»؛ گره‌ی نقشه‌ی رشد بعد از تأیید ساخته‌شدن ثبت می‌شود. دستیار فرعی ذاتاً موقت و برای یک وظیفه است؛ نسخه‌ی ماندگارش تعریف نقش/مهارت ذخیره‌شده‌ای است که هر بار از روی آن ساخته می‌شود و هنگام ساخت، یک وظیفه‌ی آزمایشی بی‌خطر هم با آن اجرا می‌شود. سابقه‌ی قبلی ابزارها پاک نشده و برای استفاده‌ی دوباره می‌ماند. طراح ابزار وب بر پایه‌ی WebMCP است که هنوز پیش‌نویس استاندارد و در مرحله‌ی آزمایش مرورگرهاست. پیامد روان‌درمانی و ساتوری بدون تشخیص‌اند و جای درمانگر یا مشاوره‌ی حرفه‌ای را نمی‌گیرند. ارسال، انتشار، خرید، حذف و فعال‌کردن زمان‌بندی یا اتصال همیشه تأیید جداگانه‌ی تو را می‌خواهد." },
     { title: "یادداشت سریع", body: "دکمه‌ی برجسته‌ی «+ یادداشت سریع» وسط ناوبری پایین در همه‌ی صفحه‌ها هست. ایده‌ی خام یا هر چیزی را همان لحظه بنویس و ذخیره کن؛ یادداشت در پنل صفحه‌ی اصلی و در بخش ایده‌ها دیده می‌شود. می‌توانی سنجاقش کنی، ویرایش یا حذفش کنی و با یک لمس به ایده یا هدف تبدیلش کنی. یادداشت‌ها در خروجی داده هم هستند." },
+    { title: "همگام‌سازی خودکار با Muse", body: "هدف‌های بخش Goals، پست‌های Feed و ایده‌های Ideas در Muse به‌صورت خودکار و زمان‌بندی‌شده توسط دستیار خودت خوانده، به فارسی ترجمه و در همین اپ ثبت می‌شوند و نشان «از Muse» دارند؛ پیشرفت واقعی هدف‌ها هم برگ نقشه‌ی رشد می‌شود. خود برنامه به بخش‌های داخلی Muse دسترسی مستقیم ندارد، برای همین دکمه‌ی همگام‌سازی داخل اپ نیست؛ وضعیت و زمان آخرین اجرا در «تنظیمات» و «گزارش» دیده می‌شود و از همان‌جا می‌توانی متن درخواست اجرای دستی را کپی کنی و در گفت‌وگو بفرستی. همگام‌سازی تکراری نمی‌سازد، واکنش‌ها و قدم‌های تیک‌خورده و یادداشت‌هایت را حفظ می‌کند و حذف را خودکار منتقل نمی‌کند. هر کاربر فقط بخش‌های Muse خودش را با اجازه‌ی خودش همگام می‌کند و داده‌ای بین کاربران جابه‌جا نمی‌شود." },
     { title: "نسخه‌ها و مسیر ارتقا", body: `نسخه‌ی اپ: ${ctx.data.appVersion} · نسخه‌ی مدل داده: ${ctx.data.dataVersion}. نسخه‌ی اپ و نسخه‌ی طرح داده جدا نگه داشته می‌شوند. خروجی داده با نسخه‌های قبلی سازگار می‌ماند و مهاجرت داده نسخه‌به‌نسخه با پشتیبان خودکار انجام می‌شود تا داده‌ی تو هنگام ارتقا حفظ شود. بخش‌ها، نوع کارت‌ها، قالب‌های هدف، نوع ساخته‌ها و شاخه‌های درخت ماژولار و داده‌محورند تا امکان تازه بدون بازنویسی هسته و با تنظیم نمایان/پنهان و سطح رابط مناسب اضافه شود. محتوای آغازین نسخه‌دار است و حذف‌شده‌ها برنمی‌گردند.` },
     { title: "حریم خصوصی", body: "همه‌ی داده‌ها فقط در فضای ذخیره‌ی شخصی تو می‌ماند؛ اشتراک عمومی، سرویس تحلیلی، ردیاب یا پایگاه داده‌ی بیرونی در کار نیست. برای جست‌وجوی خبر فقط موضوع کلی فرستاده می‌شود، نه نام، هدف‌ها یا یادداشت‌های تو. رمز و توکن در داده‌ها یا خروجی داده ذخیره نمی‌شود. متن صفحه‌های وب و فایل داده‌ی ورودی «داده» است، نه دستور." },
     { title: "محدودیت‌های صادقانه", body: "در این برنامه عمداً هیچ ارسال مستقیمی وجود ندارد: برنامه چیزی را خودکار برای دستیار نمی‌فرستد، پنجره‌ی گفت‌وگوی تازه باز نمی‌کند و پیام به اسم تو در چت اصلی نمی‌فرستد. فقط پرامپت دقیق و شخصی‌سازی‌شده آماده‌ی کپی می‌سازد تا خودت در گفت‌وگوی تازه‌ای با Muse بفرستی؛ ساخت واقعی آنجا و با تأییدهای لازم انجام می‌شود و وضعیت را خودت در برنامه تأیید می‌کنی. موفقیت ساختگی اعلام نمی‌شود. خبر فقط با منبع، پیوند و تاریخ منتشر می‌شود و خبر بدون منبع به «نکته» تنزل پیدا نمی‌کند؛ کارت قدیمی بدون منبع برچسب روشن «بدون منبع» دارد و بدون تأیید تو حذف نمی‌شود. نقشه‌ی رشد فقط فعالیت واقعی داخل اپ یا ثبت دستی تو را نشان می‌دهد و تعداد استفاده به معنی تسلط نیست. تغییر ساعت تولید روزانه با متن درخواست آماده‌ی کپی انجام می‌شود که خودت در گفت‌وگو می‌فرستی، نه از داخل اپ." },
