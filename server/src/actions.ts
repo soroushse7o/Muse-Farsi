@@ -6,7 +6,7 @@ import { defineAction, z, type ActionsModule, type Ctx } from "@hatch/space-sdk"
 import { eq } from "drizzle-orm";
 import * as schema from "./schema";
 
-export const APP_VERSION = "1.5.0";
+export const APP_VERSION = "1.6.0";
 export const DATA_VERSION = 5;
 
 const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
@@ -79,6 +79,10 @@ const buildSchema = z.object({
   scheduleText: z.string(),
   status: z.enum(["draft", "prompt-ready", "copied", "sent", "pending", "created", "failed", "paused"]),
   requestText: z.string(), testResult: z.string().nullable(),
+  promptEdited: z.boolean().default(false),
+  sentAt: z.number().nullable().default(null),
+  completedAt: z.number().nullable().default(null),
+  resultSource: z.enum(["agent", "user"]).nullable().default(null),
   createdAt: z.number(),
 });
 const nodeSchema = z.object({
@@ -181,7 +185,7 @@ async function ensureSeed(ctx: Ctx) {
   for (const n of branchNodes) await putDoc(ctx, "nodes", n.id, n);
   const seedCards: Card[] = [
     { id: uid(), kind: "نکته", title: "قدم کوچک، هر روز", body: "برای جلو رفتن لازم نیست هر روز جهش بزرگی بزنی؛ یک قدم کوچک و مشخص که امروز انجام شود، از برنامه‌ی بزرگِ فردا ارزشمندتر است. در بخش هدف‌ها قدم‌هایت را ریز کن و هر روز فقط یکی را تیک بزن.", topic: "بهره‌وری", sourceName: null, sourceUrl: null, publishedAt: null, createdAt: t, liked: false, saved: false, hidden: false, why: "محتوای آغازین عمومی؛ می‌توانی حذفش کنی و دیگر برنمی‌گردد.", dedupeKey: "seed-card-1", seedKey: "seed-card-1" },
-    { id: uid(), kind: "پیشنهاد", title: "یک ابزار اختصاصی برای خودت بساز", body: "در بخش «شخصی‌سازی» می‌توانی با چند لمس پیش‌نویس یک ابزار، مهارت یا دستیار فرعی بسازی و درخواست آماده‌اش را برای دستیارت بفرستی.", topic: "شخصی‌سازی", sourceName: null, sourceUrl: null, publishedAt: null, createdAt: t - 1000, liked: false, saved: false, hidden: false, why: "محتوای آغازین عمومی برای آشنایی با اپ.", dedupeKey: "seed-card-2", seedKey: "seed-card-2" },
+    { id: uid(), kind: "پیشنهاد", title: "یک ابزار اختصاصی برای خودت بساز", body: "در بخش «شخصی‌سازی» می‌توانی با چند لمس پرامپت دقیق یک ابزار، مهارت یا دستیار فرعی را بسازی، کپی کنی و در گفت‌وگوی تازه‌ای با Muse بچسبانی و بفرستی.", topic: "شخصی‌سازی", sourceName: null, sourceUrl: null, publishedAt: null, createdAt: t - 1000, liked: false, saved: false, hidden: false, why: "محتوای آغازین عمومی برای آشنایی با اپ.", dedupeKey: "seed-card-2", seedKey: "seed-card-2" },
     { id: uid(), kind: "نکته", title: "مرور هفتگی درخت رشد", body: "در بخش «گزارش» درخت رشدت بر اساس فعالیت واقعی داخل اپ جوانه می‌زند. هفته‌ای یک بار نگاهش کن تا ببینی کجا فعال بوده‌ای و قدم بعدی چیست.", topic: "رشد شخصی", sourceName: null, sourceUrl: null, publishedAt: null, createdAt: t - 2000, liked: false, saved: false, hidden: false, why: "محتوای آغازین عمومی برای آشنایی با اپ.", dedupeKey: "seed-card-3", seedKey: "seed-card-3" },
   ];
   for (const c of seedCards) await putDoc(ctx, "cards", c.id, c);
@@ -378,7 +382,20 @@ function buildRequestText(b: Omit<BuildItem, "requestText" | "testResult" | "cre
     "- ارسال پیام، انتشار، خرید، حذف داده و فعال‌کردن زمان‌بندی یا اتصال فقط با تأیید صریح و جداگانه‌ی من انجام شود.",
     "- رمز و توکن را در متن، داده یا خروجی ذخیره نکن.",
     "",
-    "در پایان کوتاه بگو چه ساخته شد، چطور از آن استفاده کنم، نتیجه‌ی آزمون‌ها چه بود و چه محدودیتی باقی ماند.",
+    "## پروتکل ساخت واقعی",
+    b.type === "skill"
+      ? "- مهارت سفارشی واقعی و قابل استفاده‌ی دوباره برای من بساز و ذخیره کن، بررسی کن واقعاً وجود دارد و قابل فراخوانی است و یک نمونه‌ی کوتاه و بی‌خطر از کاربردش را نشان بده."
+      : b.type === "subagent"
+        ? "- دستیار فرعی ذاتاً موقت و برای یک وظیفه است، نه موجود دائمی نصب‌شده؛ پس تعریف ماندگار نقش/مهارتش را بساز و ذخیره کن تا هر بار دستیار فرعی از روی آن ساخته شود و یک وظیفه‌ی آزمایشی بی‌خطر را همین حالا با آن اجرا کن و نتیجه‌ی هر دو را گزارش بده."
+        : b.type === "schedule"
+          ? "- زمان‌بندی را فقط با تأییدهای لازم من فعال کن؛ هیچ تأییدی را دور نزن و اگر تأیید یا اطلاعاتی کم است دقیقاً بگو چه چیزی لازم است."
+          : b.type === "connector"
+            ? "- اتصال را فقط با تأییدهای لازم من و از مسیر امن راه بینداز؛ رمز یا توکن را در متن نخواه و ذخیره نکن و اگر دسترسی کم است دقیقاً بگو چه چیزی لازم است."
+            : "- ابزار/Space/آرتیفکت واقعی را بساز، مسیر اصلی‌اش را واقعاً آزمایش کن (در نمای گوشی اگر رابط دارد) و بگو کجا ساخته شد و چطور بازش کنم.",
+    "- موفقیت ساختگی اعلام نکن؛ اگر ساخته نشد، صادقانه بگو چرا و نزدیک‌ترین جایگزین واقعی را پیشنهاد بده.",
+    "",
+    "## گزارش برگشت",
+    "در پایان کوتاه و روشن گزارش بده: چه ساخته شد، کجا ذخیره/ساخته شد، چطور از آن استفاده کنم، نتیجه‌ی آزمون‌ها چه بود و چه محدودیتی باقی ماند؛ تا خودم در اپ «Muse فارسی» وضعیتش را تأیید کنم.",
   ].filter(Boolean).join("\n");
 }
 
@@ -411,14 +428,14 @@ async function migrateLabelsInner(ctx: Ctx) {
   for (const c of await loadDocs<Card>(ctx, "cards")) {
     if (!c.seedKey) continue;
     const title = swap(c.title).replace("از Muse یک ابزار اختصاصی بساز", "یک ابزار اختصاصی برای خودت بساز");
-    const body = swap(c.body).replace("برای Muse بفرستی", "برای دستیارت بفرستی");
+    const body = swap(c.body).replace("برای Muse بفرستی", "برای دستیارت بفرستی").replace("پیش‌نویس یک ابزار، مهارت یا دستیار فرعی بسازی و درخواست آماده‌اش را برای دستیارت بفرستی", "پرامپت دقیق یک ابزار، مهارت یا دستیار فرعی را بسازی، کپی کنی و در گفت‌وگوی تازه‌ای با Muse بچسبانی و بفرستی");
     const topic = c.topic === "Muse" ? "شخصی‌سازی" : c.topic;
     if (title !== c.title || body !== c.body || topic !== c.topic) {
       await putDoc(ctx, "cards", c.id, { ...c, title, body, topic });
     }
   }
   for (const b of await loadDocs<BuildItem>(ctx, "builds")) {
-    const requestText = buildRequestText(b);
+    const requestText = b.promptEdited ? b.requestText : buildRequestText(b);
     const testResult = b.testResult ? b.testResult.replace(/^نتیجه‌ی Muse:/, "نتیجه‌ی دستیار:") : b.testResult;
     if (requestText !== b.requestText || testResult !== b.testResult) {
       await putDoc(ctx, "builds", b.id, { ...b, requestText, testResult });
@@ -467,6 +484,7 @@ async function recordModuleActivity(ctx: Ctx, moduleId: string, itemId: string, 
     desc: label, refType: "module", refId: moduleId,
   });
 }
+
 
 type BackupMeta = { id: string; createdAt: number; counts: Record<string, number> };
 async function loadBackupRows(ctx: Ctx): Promise<{ id: string; data: Record<string, unknown> }[]> {
@@ -827,12 +845,12 @@ export const Actions = {
   }),
 
   saveBuild: defineAction({
-    description: "Creates or edits a prompt draft for a tool/skill/sub-agent/schedule/connector and regenerates its complete structured prompt. Nothing is executed inside the app.",
+    description: "Creates or edits a prompt draft for a tool/skill/sub-agent/schedule/connector and regenerates its complete structured, copy-ready prompt. Manual path only: the user copies and sends it themselves.",
     request: z.object({ build: buildSchema }),
     response: z.object({ ok: z.boolean(), requestText: z.string() }),
     async handler(ctx, args) {
       const isNew = !(await loadDocs<BuildItem>(ctx, "builds")).some((b) => b.id === args.build.id);
-      const item = { ...args.build, requestText: buildRequestText(args.build) };
+      const item = { ...args.build, requestText: buildRequestText(args.build), promptEdited: false };
       await putDoc(ctx, "builds", item.id, item);
       if (isNew) {
         await recordActivity(ctx, { dedupeKey: `build-created:${item.id}`, type: "build-created", label: `پرامپت تازه: «${item.name}»`, branch: "ابزارها", leafLabel: item.name, desc: item.purpose, refType: "build", refId: item.id, tag: item.type === "skill" ? "مهارت برای دستیار" : null });
@@ -842,33 +860,40 @@ export const Actions = {
     },
   }),
 
-  sendBuildRequest: defineAction({
-    description: "Sends the complete prompt directly to the user's Muse agent and marks it as pending creation.",
-    request: z.object({ id: z.string() }),
-    response: z.object({ ok: z.boolean(), error: z.string().nullable() }),
+
+  savePromptText: defineAction({
+    description: "Persists the user's edited prompt text exactly as written (build or module prompt) without sending it.",
+    request: z.object({ kind: z.enum(["build", "module"]), id: z.string(), text: z.string().trim().min(3).max(60000) }),
+    response: okResponse,
     async handler(ctx, args) {
-      const item = (await loadDocs<BuildItem>(ctx, "builds")).find((b) => b.id === args.id);
-      if (!item) return { ok: false, error: "پیش‌نویس پیدا نشد" };
-      const sent = await ctx.agent.spawnTask(
-        `درخواست ساخت از اپ «Muse فارسی» (بخش شخصی‌سازی):\n\n${item.requestText}\n\nوقتی کارت تمام شد یا اگر ممکن نبود، نتیجه را با فراخوانی اکشن buildRequestDone همین اپ ثبت کن: id برابر «${item.id}» و result خلاصه‌ی فارسی نتیجه.`,
-        { expectsAction: "buildRequestDone" },
-      );
-      if (!sent.ok) return { ok: false, error: "ارسال به دستیار ناموفق بود؛ متن درخواست را کپی کن و در گفت‌وگو بفرست." };
-      item.status = "pending";
-      await putDoc(ctx, "builds", item.id, item);
+      if (args.kind === "build") {
+        const item = (await loadDocs<BuildItem>(ctx, "builds")).find((b) => b.id === args.id);
+        if (!item) return { ok: false };
+        item.requestText = args.text.trim(); item.promptEdited = true;
+        await putDoc(ctx, "builds", item.id, item);
+      } else {
+        const item = (await loadDocs<ModuleItem>(ctx, "moduleItems")).find((x) => x.id === args.id);
+        if (!item) return { ok: false };
+        item.output = args.text.trim(); item.updatedAt = now();
+        await putDoc(ctx, "moduleItems", item.id, item);
+      }
       ctx.invalidateQueries();
-      return { ok: true, error: null };
+      return { ok: true };
     },
   }),
 
+
+
   setBuildStatus: defineAction({
-    description: "Records the honest prompt lifecycle status confirmed by the user: prompt-ready, sent, pending, created or failed.",
+    description: "Records the manual prompt status confirmed by the user themselves (copied, sent, pending, created or failed). Nothing is sent automatically.",
     request: z.object({ id: z.string(), status: z.enum(["prompt-ready", "copied", "sent", "pending", "created", "failed", "paused"]) }),
     response: okResponse,
     async handler(ctx, args) {
       const item = (await loadDocs<BuildItem>(ctx, "builds")).find((b) => b.id === args.id);
       if (!item) return { ok: false };
       item.status = args.status;
+      if (args.status === "sent" || args.status === "pending") { item.sentAt = now(); item.completedAt = null; item.resultSource = null; }
+      if (args.status === "created" || args.status === "failed") { item.completedAt = now(); item.resultSource = "user"; }
       await putDoc(ctx, "builds", item.id, item);
       if (args.status === "created") {
         await recordActivity(ctx, { dedupeKey: `build-created-confirmed:${item.id}`, type: "build-created-confirmed", label: `ساخته‌شدن «${item.name}» تأیید شد`, branch: "ابزارها", leafLabel: item.name, refType: "build", refId: item.id });
@@ -878,20 +903,6 @@ export const Actions = {
     },
   }),
 
-  buildRequestDone: defineAction({
-    description: "Callback from the user's Muse agent reporting the result of a build request.",
-    request: z.object({ id: z.string(), result: z.string().max(2000) }),
-    response: okResponse,
-    async handler(ctx, args) {
-      const item = (await loadDocs<BuildItem>(ctx, "builds")).find((b) => b.id === args.id);
-      if (!item) return { ok: false };
-      item.testResult = `نتیجه‌ی دستیار: ${args.result}`;
-      await putDoc(ctx, "builds", item.id, item);
-      await recordActivity(ctx, { dedupeKey: `build-done:${item.id}:${normKey(args.result).slice(0, 60)}`, type: "build-done", label: `نتیجه‌ی ساخت «${item.name}» ثبت شد`, branch: "ابزارها", leafLabel: item.name, refType: "build", refId: item.id });
-      ctx.invalidateQueries();
-      return { ok: true };
-    },
-  }),
 
   deleteBuild: defineAction({
     description: "Deletes a build draft.",
@@ -907,7 +918,7 @@ export const Actions = {
     async handler(ctx, args) {
       const item = (await loadDocs<BuildItem>(ctx, "builds")).find((b) => b.id === args.id);
       if (!item) return { ok: false };
-      const copy: BuildItem = { ...item, id: uid(), name: `${item.name} (کپی)`, status: "prompt-ready", testResult: null, createdAt: now() };
+      const copy: BuildItem = { ...item, id: uid(), name: `${item.name} (کپی)`, status: "prompt-ready", testResult: null, promptEdited: false, sentAt: null, completedAt: null, resultSource: null, createdAt: now() };
       copy.requestText = buildRequestText(copy);
       await putDoc(ctx, "builds", copy.id, copy);
       ctx.invalidateQueries();
@@ -915,16 +926,6 @@ export const Actions = {
     },
   }),
 
-  sendRequestToClaude: defineAction({
-    description: "Sends a ready-made request text (for example changing the daily schedule hour) to the user's Muse agent.",
-    request: z.object({ text: z.string().trim().min(3).max(3000) }),
-    response: z.object({ ok: z.boolean(), error: z.string().nullable() }),
-    async handler(ctx, args) {
-      const sent = await ctx.agent.spawnTask(`درخواست از اپ «Muse فارسی»:\n\n${args.text}`);
-      if (!sent.ok) return { ok: false, error: "ارسال ناموفق بود؛ متن را کپی کن و در گفت‌وگوی دستیار بفرست." };
-      return { ok: true, error: null };
-    },
-  }),
 
   saveNode: defineAction({
     description: "Creates or edits a growth-tree branch or leaf (manual record).",
